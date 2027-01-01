@@ -1304,7 +1304,7 @@ static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
 		if (fam_class == FAM_LS)
 			snprintf(buf, n, "74LS%s", e->base);
 		else if (fam_class == FAM_CMOS)
-			snprintf(buf, n, "74HC-class %s (drive signature indeterminate)", e->label);
+			snprintf(buf, n, "74HC-class %s (%s)", e->base, e->label);
 		else
 			snprintf(buf, n, "%s (family signature indeterminate)", e->label);
 		break;

@@ -578,7 +578,7 @@ def compose_name(entry, fam):
     if fam == "LS":
         return f"74LS{base}"
     if fam == "CMOS":
-        return f"74HC-class {label} (drive signature indeterminate)"
+        return f"74HC-class {base} ({label})"
     return f"{label} (family signature indeterminate)"
 
 
@@ -619,15 +619,15 @@ EXPECTED_NAMES_CMOS = {
     "193": "74HC-class 193 (CMOS family; drive signature does not confirm HC — CD4000 has no such part)",
     "192": "74HC-class 192 (CMOS family; drive signature does not confirm HC — CD4000 has no such part)",
     "191": "74HC-class 191 (CMOS family; drive signature does not confirm HC — CD4000 has no such part)",
-    "00": "74HC-class quad 2-input NAND (7400 layout) (drive signature indeterminate)",
-    "08": "74HC-class quad 2-input AND (7400 layout) (drive signature indeterminate)",
-    "32": "74HC-class quad 2-input OR (7400 layout) (drive signature indeterminate)",
-    "86": "74HC-class quad 2-input XOR (7400 layout) (drive signature indeterminate)",
-    "132": "74HC-class quad 2-input NAND Schmitt (132 layout) (drive signature indeterminate)",
-    "02": "74HC-class quad 2-input NOR (02 layout) (drive signature indeterminate)",
+    "00": "74HC-class 00 (quad 2-input NAND (7400 layout))",
+    "08": "74HC-class 08 (quad 2-input AND (7400 layout))",
+    "32": "74HC-class 32 (quad 2-input OR (7400 layout))",
+    "86": "74HC-class 86 (quad 2-input XOR (7400 layout))",
+    "132": "74HC-class 132 (quad 2-input NAND Schmitt (132 layout))",
+    "02": "74HC-class 02 (quad 2-input NOR (02 layout))",
     "04": "hex inverter, CMOS (74HC04 / 74HC14 / CD40106)",
-    "125": "74HC-class quad tri-state buffer, OE active LOW (drive signature indeterminate)",
-    "126": "74HC-class quad tri-state buffer, OE active HIGH (drive signature indeterminate)",
+    "125": "74HC-class 125 (quad tri-state buffer, OE active LOW)",
+    "126": "74HC-class 126 (quad tri-state buffer, OE active HIGH)",
 }
 EXPECTED_MODULUS = {"193": 16, "192": 10, "191": 16}
 

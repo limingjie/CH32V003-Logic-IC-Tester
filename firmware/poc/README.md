@@ -307,7 +307,7 @@ now runs through the powered stages:
   Family: per-pin input currents consistent with CMOS - 74HC / CD4000 (inputs leak <= 1 uA class; the release test does not split HC from CD4000).
 [SCAN] Stage 4: functional identification
   Candidate: quad 2-input NAND Schmitt (132 layout) - running vectors...
-  Identified: 74HC-class quad 2-input NAND Schmitt (132 layout) (drive signature indeterminate).
+  Identified: 74HC-class 132 (quad 2-input NAND Schmitt (132 layout)).
 [SCAN] Result: 8 inputs, 4 outputs, power map "Standard DIP-14".
   Power off: VCC contact 16 OFF (confirmed), GND contact 7 OFF.
 [SCAN] POC stops here: the funnel ends at Stage 4 in this build (no OLED; three of nine power gates fitted).
@@ -328,8 +328,8 @@ An empty socket reports "No chip detected".
 ### Expected results on the reference parts
 
 - **74HC132** (genuine): Stage 4 pattern matches the 132-layout
-  NAND entry → `Identified: 74HC-class quad 2-input NAND
-  Schmitt (132 layout) (drive signature indeterminate).`
+  NAND entry → `Identified: 74HC-class 132 (quad 2-input
+  NAND Schmitt (132 layout)).`
 - **CD4017**: its pin pattern (3 inputs / 11 outputs) matches no
   library entry → "functional ID is not available for this pin
   pattern in this build"; the Stage 0–3 fingerprint stands.
