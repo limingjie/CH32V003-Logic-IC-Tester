@@ -127,7 +127,10 @@ static void all_contacts_hiz(void)
 
 #define GND_CLAMP_MV 3800 /* GND test: clamped X sits ~4.4 V */
 #define VCC_CLAMP_MV 1200 /* VCC test: clamped X sits ~0.6 V */
-#define SETTLE_US    150  /* >= 100 us per measurement (brief/plan) */
+#define SETTLE_US    1000 /* 1 ms: rail charge through a weak pull is slow;
+                           * the slave side also reads later than the local
+                           * side (bus round trip), so start generous and
+                           * shorten only while results stay identical */
 
 static uint16_t gnd_mask[17], vcc_mask[17]; /* per X: bitmask of returns */
 static uint8_t  gnd_cnt[17],  vcc_cnt[17];  /* per return R */
@@ -138,15 +141,39 @@ typedef struct { uint8_t test, r, x; uint16_t mv; } clamp_ev_t;
 static clamp_ev_t ev[3];
 static int ev_n;
 
-/* One measurement: R driven, X pulled, settle, ADC-read X (millivolts). */
+/*
+ * Bleed the DUT's internal rails before each measurement: the die's
+ * VCC rail holds charge from the previous test (its only exits are
+ * the same diode paths being measured), so without this one pair's
+ * result leans on the pair measured before it. Drive every contact
+ * LOW for 1 ms — the rails empty through the lower diodes — then
+ * release everything to Hi-Z.
+ */
+static void discharge_all(void)
+{
+	for (int i = 0; i < NCHAN; i++) chan_set(i, CHMODE_DRIVE0);
+	memset(shadow_remote, CHMODE_DRIVE0, NCHAN);
+	if (!remote_setch()) bus_fault = 1;
+	Delay_Ms(1);
+	chan_all_hiz();
+	memset(shadow_remote, CHMODE_HIZ, NCHAN);
+	if (!remote_setch()) bus_fault = 1;
+}
+
+/* One measurement: discharge, R driven, X pulled, settle, ADC-read X. */
 static int measure(int R, int X, int gnd_test)
 {
+	discharge_all();
 	set_contact(R, gnd_test ? CHMODE_DRIVE1 : CHMODE_DRIVE0);
 	set_contact(X, gnd_test ? CHMODE_PULLDN : CHMODE_PULLUP);
 	Delay_Us(SETTLE_US);
 	uint16_t adc = read_contact(X);
 	set_contact(X, CHMODE_HIZ);
-	return (int)((uint32_t)adc * 5000u / 4095u);
+	/* CH32V003 ADC is 10-bit: full scale is 1023, NOT 4095. The
+	 * 4095 scale capped every reading at 1249 mV, which made the
+	 * GND test (> 3800 mV) unreachable and the VCC test trigger
+	 * on anything below ~4.8 V real. Found by Claude, 2026-12-31. */
+	return (int)((uint32_t)adc * 5000u / 1023u);
 }
 
 static void record_ev(int test, int R, int X, int mv)
@@ -317,15 +344,35 @@ static void analyze_and_report(void)
 		printf("  VCC node: none found (LS parts have no VCC diode - supporting test only)\r\n");
 
 	const powermap_t *hit = NULL;
+	int provisional = 0;
 	if (gnd_node && vcc_node) {
 		for (unsigned i = 0; i < NMAPS; i++) {
 			if (MAPS[i].span == span && MAPS[i].vcc == vcc_node &&
 			    MAPS[i].gnd == gnd_node) { hit = &MAPS[i]; break; }
 		}
 	}
+	if (!hit && gnd_node && !vcc_node) {
+		/* Plan §7: LS parts have no diode to VCC, so a missing VCC
+		 * node must not veto a match. Fall back to the GND
+		 * signature alone — but only when (span, GND) names
+		 * exactly one map; an ambiguous GND-only signature still
+		 * matches nothing. */
+		const powermap_t *cand = NULL;
+		int n = 0;
+		for (unsigned i = 0; i < NMAPS; i++) {
+			if (MAPS[i].span == span && MAPS[i].gnd == gnd_node) {
+				cand = &MAPS[i];
+				n++;
+			}
+		}
+		if (n == 1) { hit = cand; provisional = 1; }
+	}
 
 	if (hit) {
-		printf("  Map = \"%s\" - exact match, no conflicts.\r\n", hit->name);
+		if (provisional)
+			printf("  Map = \"%s\" - GND signature match (no VCC-diode signature; the LS-family pattern).\r\n", hit->name);
+		else
+			printf("  Map = \"%s\" - exact match, no conflicts.\r\n", hit->name);
 		printf("[SCAN] POC stops here: powered stages are not fitted in this build.\r\n");
 	} else {
 		/* Approved rule: the full dump appears only on NO MATCH. */

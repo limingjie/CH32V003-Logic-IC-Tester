@@ -47,7 +47,7 @@ static inline void chan_all_hiz(void)
 	for (int i = 0; i < NCHAN; i++) chan_set(i, CHMODE_HIZ);
 }
 
-/* ADC counts 0..4095 (12-bit, VDD reference). Call funAnalogInit() first. */
+/* ADC counts 0..1023 (10-bit, VDD reference). Call funAnalogInit() first. */
 static inline uint16_t chan_adc(int idx)
 {
 	return (uint16_t)funAnalogRead(CHAN[idx].adc);
