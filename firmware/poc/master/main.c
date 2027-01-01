@@ -468,23 +468,15 @@ static int release_test_mv(int contact)
 
 static void stage2_census(const powermap_t *m, int span)
 {
-	/* First powered action is read-only: every channel Hi-Z,
-	 * read the whole span, in DUT pin order. */
-	printf("  Pin voltages (powered, all channels Hi-Z):\r\n");
-	for (int pin = 1; pin <= span; pin++) {
-		int c = pin_to_contact(pin, span);
-		int mv = read_mv(c);
-		printf("  PIN %2d : %d.%02d V\r\n", pin,
-		       mv / 1000, (mv % 1000) / 10);
-	}
-	if (bus_fault) {
-		power_abort("BUS ERR - slave stopped answering during the powered census");
-		return;
-	}
-
-	/* §7 rail-collapse check: the VCC contact's own ADC reading
-	 * under load detects a near-dead short pulling the delivered
-	 * rail down — that is ALL it detects; it is not current
+	/* §7 rail-collapse check FIRST, before the census, so a
+	 * short is cut in ~ms instead of after 16 reads and prints:
+	 * read the delivered rail at the power contacts and abort
+	 * if it is out of bounds. The ADC reference is the tester's
+	 * own 5 V rail, so the reading is the voltage actually
+	 * delivered at the contact — it sees the drop across the
+	 * MOSFET/PTC path, not a sagging bench supply. The check
+	 * detects a near-dead short pulling the delivered rail
+	 * down — that is ALL it detects; it is not current
 	 * protection (the PTC and the 330 ohm channels are). The
 	 * 4.0 V / 0.5 V bounds are POC guard values: the plan
 	 * specifies the check, not the numbers. */
@@ -499,6 +491,20 @@ static void stage2_census(const powermap_t *m, int span)
 	}
 	if (vcc_mv < 4000 || gnd_mv > 500) {
 		power_abort("RAIL FAULT - delivered rail out of bounds (short or open gate)");
+		return;
+	}
+
+	/* Then the read-only census: every channel Hi-Z, read the
+	 * whole span, in DUT pin order. */
+	printf("  Pin voltages (powered, all channels Hi-Z):\r\n");
+	for (int pin = 1; pin <= span; pin++) {
+		int c = pin_to_contact(pin, span);
+		int mv = read_mv(c);
+		printf("  PIN %2d : %d.%02d V\r\n", pin,
+		       mv / 1000, (mv % 1000) / 10);
+	}
+	if (bus_fault) {
+		power_abort("BUS ERR - slave stopped answering during the powered census");
 		return;
 	}
 }
@@ -681,12 +687,41 @@ static void run_powered_stages(const powermap_t *m, int span)
 			stage2_family(m, span, pin_class);
 		}
 		if (pwr_active) {
-			printf("[SCAN] Result: %d inputs, %d outputs, power map \"%s\".\r\n",
-			       n_in, n_out, m->name);
-			power_off();
+			/* Re-confirm the VCC gate before believing any of
+			 * the Stage-2/3 results: the slave's protocol
+			 * watchdog cuts VCC after 500 ms without a valid
+			 * frame, and a long master stall (a slow printf
+			 * storm can do it) would otherwise let us report
+			 * classifications measured on an unpowered chip. */
+			if (!gates_confirm_vcc(1)) {
+				power_abort("BUS ERR - VCC lost while powered (slave watchdog); results discarded");
+			} else {
+				printf("[SCAN] Result: %d inputs, %d outputs, power map \"%s\".\r\n",
+				       n_in, n_out, m->name);
+				power_off();
+			}
 		}
 	}
 	printf("[SCAN] POC stops here: functional test vectors are later work (no library in this build).\r\n");
+}
+
+/*
+ * Pick a rail's common node from a per-contact clamp-count array
+ * (index 0 unused, always 0). The winner must clamp nearly every
+ * populated pin (within 3 of pop_count) AND beat the runner-up
+ * by more than 3; anything less is stray clamps, not a rail, and
+ * yields 0 (no node). Claude's rule, from his review of 3fd5533:
+ * a bare argmax lets a stray count of 1 crown a power pin.
+ */
+static int pick_node(const uint8_t *cnt)
+{
+	int best = 0, second = 0;
+	for (int c = 1; c <= 16; c++) {
+		if (cnt[c] > cnt[best])        { second = cnt[best]; best = c; }
+		else if (cnt[c] > second)      { second = cnt[c]; }
+	}
+	if (cnt[best] < pop_count - 3 || cnt[best] < second + 3) return 0;
+	return best;
 }
 
 static void analyze_and_report(void)
@@ -720,15 +755,12 @@ static void analyze_and_report(void)
 		}
 	}
 
-	/* Common nodes: populated return with the highest clamp count. */
-	int gnd_node = 0, vcc_node = 0;
-	for (int c = 1; c <= 16; c++) {
-		if (!populated[c]) continue;
-		if (gnd_node == 0 || gnd_cnt[c] > gnd_cnt[gnd_node]) gnd_node = c;
-		if (vcc_node == 0 || vcc_cnt[c] > vcc_cnt[vcc_node]) vcc_node = c;
-	}
-	if (gnd_cnt[gnd_node] == 0) gnd_node = 0;
-	if (vcc_cnt[vcc_node] == 0) vcc_node = 0;
+	/* Common nodes: each rail must WIN clearly (pick_node). A
+	 * bare argmax made vcc_node nonzero almost always — a stray
+	 * clamp or two anywhere crowned a "VCC node" — which kept
+	 * the §7 GND-only fallback below unreachable. */
+	int gnd_node = pick_node(gnd_cnt);
+	int vcc_node = pick_node(vcc_cnt);
 
 	/* Representative clamp lines (Appendix C: a few, then summary). */
 	for (int i = 0; i < ev_n; i++) {
@@ -784,12 +816,15 @@ static void analyze_and_report(void)
 			    MAPS[i].gnd == gnd_node) { hit = &MAPS[i]; break; }
 		}
 	}
-	if (!hit && gnd_node && !vcc_node) {
+	if (!hit && gnd_node && !vcc_node && populated[16]) {
 		/* Plan §7: LS parts have no diode to VCC, so a missing VCC
 		 * node must not veto a match. Fall back to the GND
 		 * signature alone — but only when (span, GND) names
-		 * exactly one map; an ambiguous GND-only signature still
-		 * matches nothing. */
+		 * exactly one map, and only when contact 16 is populated
+		 * (every map's VCC pin must at least be present on the
+		 * die; an unpopulated contact 16 means this is not a
+		 * whole, seated part). An ambiguous GND-only signature
+		 * still matches nothing. */
 		const powermap_t *cand = NULL;
 		int n = 0;
 		for (unsigned i = 0; i < NMAPS; i++) {
@@ -877,48 +912,58 @@ int main(void)
 		printf("NO RESPONSE (check the PC6 bus wire and slave power).\r\n");
 	}
 	printf("[BOOT] Power switches fitted: VCC contact 16 (slave PC0), GND contacts 8 (master PD0) / 7 (master PC3). All gates OFF.\r\n");
-	/* Gate sanity at boot: the slave's VCC gate must report OFF.
-	 * If it still reports ON after an ALL_OFF, the socket cannot
-	 * be trusted unpowered — refuse to scan at all. */
+	/* Gate sanity at boot, fail closed: note whether the
+	 * slave's VCC gate reports ON, then ALWAYS send ALL_OFF and
+	 * require positive proof — a POLL reply with the VCC bit
+	 * clear. No reply, a short reply, or VCC still on all mean
+	 * the gate's state is unproven, and an unproven gate
+	 * disables scanning entirely: the socket cannot be trusted
+	 * unpowered. */
 	{
 		frame_t g;
-		if (bus_cmd(CMD_POLL, NULL, 0, &g) && g.len >= 2 &&
-		    (g.payload[1] & POLL_STATUS_VCC_ON)) {
+		int was_on = bus_cmd(CMD_POLL, NULL, 0, &g) && g.len >= 2 &&
+		             (g.payload[1] & POLL_STATUS_VCC_ON);
+		if (was_on)
 			printf("[BOOT] WARNING: slave reports VCC gate ON at boot - sending ALL_OFF.\r\n");
-			bus_cmd(CMD_ALL_OFF, NULL, 0, NULL);
-			if (!bus_cmd(CMD_POLL, NULL, 0, &g) || g.len < 2 ||
-			    (g.payload[1] & POLL_STATUS_VCC_ON)) {
-				printf("[BOOT] BUS ERR - VCC gate cannot be confirmed OFF; scans disabled.\r\n");
-				boot_power_ok = 0;
-			}
+		bus_cmd(CMD_ALL_OFF, NULL, 0, NULL);
+		if (!bus_cmd(CMD_POLL, NULL, 0, &g) || g.len < 2 ||
+		    (g.payload[1] & POLL_STATUS_VCC_ON)) {
+			printf("[BOOT] BUS ERR - VCC gate cannot be confirmed OFF; scans disabled.\r\n");
+			boot_power_ok = 0;
 		}
 	}
 
-	uint32_t boot = bus_now();
-	int auto_done = 0;
-	int press_votes = 0, scan_armed = 1;
+	/* No auto-scan (owner's call): boot only proves the gates
+	 * are safe; a scan runs when the button says so. */
+	if (boot_power_ok)
+		printf("[SCAN] Ready - press the button to start a scan.\r\n");
+
+	int btn_armed = 0; /* set once the button has been seen
+	                    * released; a scan needs a fresh
+	                    * released -> pressed transition, so a
+	                    * button held from boot — or still held
+	                    * after a scan — can never retrigger */
 
 	for (;;) {
-		/* One free scan 1 s after boot. */
-		if (!auto_done && boot_power_ok &&
-		    (uint32_t)(bus_now() - boot) > BUS_MS(1000)) {
-			auto_done = 1;
-			do_scan("Auto scan (1 s after boot)");
-		}
-		/* POLL at ~20 Hz is also the slave's watchdog feed (§5). */
-		if (bus_cmd(CMD_POLL, NULL, 0, &f) && f.len >= 1) {
-			int pressed = f.payload[0] & 1;
-			if (pressed) {
-				if (press_votes < 2) press_votes++;
-			} else {
-				press_votes = 0;
-				scan_armed = 1;
-			}
-			if (press_votes >= 2 && scan_armed && boot_power_ok) {
-				scan_armed = 0; /* one scan per press */
+		/* POLL at ~20 ms cadence reads the button (the reply
+		 * carries the U2 PC1 bit) and is also the slave's
+		 * watchdog feed (§5). */
+		int pressed = -1; /* -1: no answer this pass */
+		if (bus_cmd(CMD_POLL, NULL, 0, &f) && f.len >= 1)
+			pressed = f.payload[0] & 1;
+		if (pressed == 0) {
+			btn_armed = 1; /* released: next press is a new press */
+		} else if (pressed == 1 && btn_armed && boot_power_ok) {
+			/* Debounce: ~30 ms later the press must still be
+			 * there. The scan itself is blocking, so presses
+			 * during it are never even seen. */
+			Delay_Ms(30);
+			if (bus_cmd(CMD_POLL, NULL, 0, &f) && f.len >= 1 &&
+			    (f.payload[0] & 1)) {
+				btn_armed = 0; /* spent until released again */
 				do_scan("Button pressed");
 			}
 		}
-		Delay_Ms(48); /* ~20 Hz poll cadence */
+		Delay_Ms(20);
 	}
 }

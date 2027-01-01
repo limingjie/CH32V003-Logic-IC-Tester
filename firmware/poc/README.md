@@ -22,8 +22,9 @@ and a report the master prints over SWIO.
   classification (INPUT / OUTPUT / NC-TRI-ST), and then the §7
   family-signature release test on the pins classified INPUT
   only (LS vs CMOS) — outputs are never release-tested, so their
-  votes cannot pollute the family verdict. One scan runs
-  automatically 1 s after boot; after that, press the button.
+  votes cannot pollute the family verdict. There is **no
+  automatic scan**: after the boot checks the master idles, and
+  a scan runs only when the button is pressed.
 
 ## What this is / is not
 
@@ -70,9 +71,9 @@ GND gates are local.
   latches are preloaded to OFF *before* the pins become outputs
   (a P-channel latch resets to 0 = ON if you get the order
   wrong), and the 100 kΩ pulls hold every gate off in reset.
-  At boot the master also verifies via POLL that the slave's
-  gate reports OFF; if it can't be confirmed off after an
-  ALL_OFF, scans are disabled entirely.
+  At boot the master always sends ALL_OFF, then requires a
+  POLL reply showing the slave's gate OFF; no reply, a short
+  reply, or VCC still on disables scans entirely (fail closed).
 - **Fresh acknowledgement.** A `SET_GATES` is believed only when
   a POLL *sent after it* reports the slave's gate latch in the
   requested state (`POLL_STATUS_VCC_ON`). No confirmation, no
@@ -83,15 +84,16 @@ GND gates are local.
   other reset (the pull-up does it in hardware).
 - **Channels are Hi-Z when power moves.** Every gate transition
   happens with all 16 channels Hi-Z; the first powered action is
-  a read-only pin-voltage census, followed by the §7
-  rail-collapse check (delivered VCC read back at the contact;
-  a collapsed rail aborts power immediately).
+  the §7 rail-collapse check (delivered VCC read back at the
+  contact; a collapsed rail aborts power immediately, before
+  anything else happens), followed by a read-only pin-voltage
+  census.
 - **Bounded powered time.** Power comes off at the end of
   Stage 3, on any fault, and unconditionally 10 s after
   switch-on if anything hangs.
 - **Slave hardware IWDG (plan §5 layer b) — implemented.** The
   slave enables its IWDG at boot (≈ 500 ms nominal: LSI
-  ≈ 40 kHz, prescaler /64, reload 312) and feeds it once per
+  ≈ 128 kHz, prescaler /64, reload 1000) and feeds it once per
   main-loop pass; if the slave firmware itself hangs with the
   VCC gate on — the hole the protocol watchdog cannot cover —
   the IWDG resets it and the gate's pull-up drops the gate.
@@ -187,8 +189,9 @@ through the powered stages:
 [BOOT] Slave ready.
 [BOOT] Slave status (relayed via POLL): channels safe, button released.
 [BOOT] Power switches fitted: VCC contact 16 (slave PC0), GND contacts 8 (master PD0) / 7 (master PC3). All gates OFF.
+[SCAN] Ready - press the button to start a scan.
 
-[SCAN] Auto scan (1 s after boot) - starting identification.
+[SCAN] Button pressed - starting identification.
 [SCAN] Stage 0: unpowered census (pairwise diode scan)
   ... (one line per return contact; only the true rail contacts score;
        contacts 9-16 are measured via the slave and marked as such)
@@ -203,11 +206,11 @@ through the powered stages:
 [SCAN] Stage 2: applying power (GND first, then VCC)
   GND contact 7 ON (master PC3).
   VCC contact 16 ON (slave PC0) - confirmed fresh via POLL.
+  Delivered rail: VCC contact reads 5.01 V, GND contact reads 0.01 V.
   Pin voltages (powered, all channels Hi-Z):
   PIN  1 : 0.02 V
   ...
   PIN 14 : 5.01 V
-  Delivered rail: VCC contact reads 5.01 V, GND contact reads 0.01 V.
 [SCAN] Stage 3: pin classification (fight probe, powered)
   PIN  1 : INPUT     follows pull, no drive-back
   PIN  7 : GND       power switch Q5 (master PC3)

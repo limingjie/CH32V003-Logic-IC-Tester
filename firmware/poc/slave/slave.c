@@ -79,12 +79,21 @@ static void gate_init(void)
  * chip hanging with the VCC gate on.
  *
  * Timeout arithmetic: the IWDG counts the internal LSI,
- * ≈ 40 kHz nominal on the CH32V003. Prescaler
- * IWDG_Prescaler_64 (/64, ch32v003hw.h) gives a 40 000 / 64 =
- * 625 Hz counter clock; reload 312 gives 312 / 625 ≈ 0.50 s
- * nominal. At the LSI's tolerance extremes the timeout stays
- * inside the master's 1 s GND hold (§6): a fast LSI only fires
- * sooner, and a slow one (~30 kHz) stretches it to ≈ 0.67 s.
+ * ≈ 128 kHz nominal on the CH32V003 (the 40 kHz figure in an
+ * earlier draft of this comment was the STM32 LSI — wrong
+ * part). Prescaler IWDG_Prescaler_64 (/64, ch32v003hw.h) gives
+ * a 128 000 / 64 = 2000 Hz counter clock; reload 1000 gives
+ * 1000 / 2000 = 0.50 s nominal. At the LSI's tolerance extremes
+ * the timeout stays inside the master's 1 s GND hold (§6): a
+ * fast LSI only fires sooner, and a slow one (~100 kHz)
+ * stretches it to 1000 / (100 000 / 64) ≈ 0.64 s.
+ *
+ * Bring-up order (Claude, review of 3fd5533): enable the LSI
+ * and wait for it to be ready BEFORE programming the watchdog.
+ * The PVU/RVU wait below can only complete once the LSI is
+ * clocking the register updates; on a cold boot the LSI may
+ * not be running yet, and waiting on STATR first could hang
+ * the slave at boot with the watchdog never started.
  *
  * Feeding is once per main-loop pass, which suffices because
  * every blocking wait in the loop is ≤ 100 ms — in fact far
@@ -96,9 +105,11 @@ static void gate_init(void)
  */
 static void iwdg_init(void)
 {
+	RCC->RSTSCKR |= RCC_LSION;              /* LSI on ... */
+	while (!(RCC->RSTSCKR & RCC_LSIRDY)) { } /* ... and ready */
 	IWDG->CTLR = IWDG_WriteAccess_Enable; /* unlock PSCR / RLDR */
 	IWDG->PSCR = IWDG_Prescaler_64;
-	IWDG->RLDR = 312;
+	IWDG->RLDR = 1000;
 	while (IWDG->STATR & (IWDG_PVU | IWDG_RVU)) { } /* updates latched */
 	IWDG->CTLR = IWDG_KEY_RELOAD;
 	IWDG->CTLR = IWDG_KEY_ENABLE;

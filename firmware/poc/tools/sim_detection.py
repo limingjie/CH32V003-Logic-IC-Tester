@@ -20,8 +20,8 @@ settled Rev-3 polarities — the same ones the firmware measures):
 
 The analysis below is a line-for-line transliteration of the C:
 same thresholds (GND-clamp iff mV > 3800, VCC-clamp iff mV < 1200),
-same populated rule, span rule, argmax node rule, map table and
-contact->pin translation.
+same populated rule, span rule, clear-winner node rule
+(pick_node), map table and contact->pin translation.
 """
 
 GND_CLAMP_MV = 3800
@@ -69,6 +69,26 @@ def synth_matrices(populated, vcc, gnd, cmos=True):
     return gnd_mv, vcc_mv
 
 
+def pick_node(cnt, pop_count):
+    """Mirror of the C pick_node(): a rail's common node must WIN
+    clearly — nearly every populated pin clamped (within 3 of
+    pop_count) AND the runner-up beaten by more than 3. Anything
+    less is stray clamps, not a rail, and yields 0 (no node)."""
+    def at(c):
+        return cnt.get(c, 0)
+    best = 0
+    second = 0
+    for c in range(1, 17):
+        if at(c) > at(best):
+            second = at(best)
+            best = c
+        elif at(c) > second:
+            second = at(c)
+    if at(best) < pop_count - 3 or at(best) < second + 3:
+        return 0
+    return best
+
+
 def analyze(gnd_mv, vcc_mv):
     """Transliteration of run_scan_matrix + analyze_and_report."""
     gnd_mask = {c: 0 for c in range(1, 17)}
@@ -98,18 +118,8 @@ def analyze(gnd_mv, vcc_mv):
             span = s
             break
 
-    gnd_node = vcc_node = 0
-    for c in range(1, 17):
-        if not populated[c]:
-            continue
-        if gnd_node == 0 or gnd_cnt[c] > gnd_cnt[gnd_node]:
-            gnd_node = c
-        if vcc_node == 0 or vcc_cnt[c] > vcc_cnt[vcc_node]:
-            vcc_node = c
-    if gnd_cnt[gnd_node] == 0:
-        gnd_node = 0
-    if vcc_cnt[vcc_node] == 0:
-        vcc_node = 0
+    gnd_node = pick_node(gnd_cnt, pop_count)
+    vcc_node = pick_node(vcc_cnt, pop_count)
 
     hit = None
     if gnd_node and vcc_node:

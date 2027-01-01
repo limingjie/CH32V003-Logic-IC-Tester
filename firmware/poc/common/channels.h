@@ -63,7 +63,7 @@ static inline int chan_level(int idx)
  * the pin LOW 10 us, release it to Hi-Z, and sample the node at
  * ~3 us with the shortest sample time on this chip's grid
  * (3 cycles = 0.5 us aperture at the 6 MHz ADC clock; conversion
- * ~2.6 us, started ~2.5 us after release so the aperture straddles
+ * ~2.3 us, started ~2.5 us after release so the aperture straddles
  * the ~3 us point). An LS input sources ~0.36 mA and flies up to
  * its float level (1.4-3.6 V) in well under a microsecond; an
  * HC/CD4000 input leaks <= 1 uA and is still <= ~0.2 V at 3 us.
