@@ -64,10 +64,19 @@ and a report the master prints over SWIO.
 
   *Residency (Phase 2b):* the whole library no longer fits the
   master's 16 K, so entries live in one of two places. The
-  master keeps a packed 10 B/entry index (masks, Q pins, kind —
+  master keeps a packed 8 B/entry index (masks, Q pins, kind —
   no pointers) plus the dictionary, streams and strings of the
-  master-resident entries (the original eleven, 397 B). Every
-  other entry is a self-contained image in the SLAVE's flash
+  master-resident entries. Which entries are resident is a
+  policy in tools/gen_library.py: the bench entries (193,
+  00/132, 32) always are, and logic gates join them in a fixed
+  priority order — hex inverters, AND, XOR, NOR, then the rest
+  of the gate class — while the master data growth stays
+  within the budget the console build's fit leaves. Today the
+  04/14/40106 inverter union and the 08 make it: 5 resident
+  entries, 116 B of dictionary + 56 B of streams + 62 B of
+  strings, and resident entries never touch the fetch path.
+  Every other entry is a self-contained image in the SLAVE's
+  flash
   (common/library_slave.h: pair table, strings, stream). At
   identification time a slave-resident candidate is fetched
   ONCE over CMD_FETCH into RAM and executed locally — step

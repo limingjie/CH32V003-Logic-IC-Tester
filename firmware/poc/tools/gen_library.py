@@ -31,9 +31,13 @@ master keeps only a packed index (10 B/entry, no pointers):
 
   Master-resident entries: their pairs join the shared S4_DICT,
   their streams join S4_BLOB, and their base/label strings join
-  S4_STRS (in entry order; lib_get walks it). Greedy residency in
-  authoring order under MASTER_DICT_STREAM_BUDGET bytes of
-  dictionary + streams.
+  S4_STRS (in entry order; lib_get walks it). Residency policy:
+  MASTER_KEEP entries (and any entry too big to fetch) are always
+  resident; logic gates then join in GATE_PRIORITY order while
+  the master data growth over that forced baseline stays within
+  MASTER_DATA_GROWTH_BUDGET bytes — the basic gates are the most
+  tested parts, and a resident entry never touches the fetch
+  path.
 
   Slave-resident entries: a self-contained image in the slave's
   library_slave.h — [total u16][npairs u8][pairs u32 x n]
@@ -56,9 +60,27 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from library_def import ENTRIES  # noqa: E402
 
 MASTER_KEEP = {"193", "00", "32"}  # bench re-test entries stay local
-MASTER_DICT_STREAM_BUDGET = 0      # bytes of dict + streams on the master
-# (0 since the BCD batch: at 89 entries only MASTER_KEEP stays
-# resident, everything else is fetched — the master fit needs it)
+# Logic gates, in the order they earn master residency (pass 2):
+# the quad/hex basics first, then the rest of the gate class —
+# AND/OR/NAND/NOR/XOR/XNOR/AOI/inverter/buffer parts. Decoders,
+# muxes, latches and everything sequential stay slave-resident.
+GATE_PRIORITY = [
+    "04", "08", "86", "02",
+    "10", "27", "4075", "20", "21", "30",
+    "4011", "4012", "4023", "4025", "4030", "4071", "4077",
+    "4081", "4082", "4085", "4086", "4041", "4502",
+    "125", "126", "365", "366", "367", "368",
+]
+# Master data growth budget for pass 2, in bytes of (dictionary +
+# streams + strings + moff) over the forced-resident baseline.
+# Calibrated on the compiled object totals (.text + .rodata +
+# .rodata.str1.1 + .rodata.cst8, clang proxy): at the baseline the
+# console (DEBUG) object is 16,378 B and the product (OLED) object
+# is 15,635 B, and object growth tracks data growth 1:1 (measured
+# +93 B data -> +92 B object; +129 B data -> +128 B object). The
+# console cap of 16,500 B leaves 122 B, so data growth is capped
+# at 123 B; the product cap of 16,200 B (566 B) is not binding.
+MASTER_DATA_GROWTH_BUDGET = 123
 FETCH_IMG_MAX = 320                # master RAM fetch buffer (main.c)
 FETCH_MAX_PAIRS = 56               # master RAM pair table (main.c)
 
@@ -130,39 +152,84 @@ def hexs(data, per=12):
     return "\n".join(lines)
 
 
+def master_data_size(residency):
+    """Exact master library data bytes (dictionary + streams +
+    strings + moff) for a residency vector parallel to ENTRIES —
+    the same packing the emitter in main() performs. Used to price
+    tentative residents in the pass-2 greedy, where dictionary
+    order and stream encodings shift as entries join."""
+    pair_set = set()
+    for e, res in zip(ENTRIES, residency):
+        if res:
+            pair_set.update(order_pairs(e[8]))
+    counts = {}
+    first = {}
+    seq = 0
+    for e, res in zip(ENTRIES, residency):
+        if not res:
+            continue
+        for p in entry_pairs(e[8]):
+            counts[p] = counts.get(p, 0) + 1
+            if p not in first:
+                first[p] = seq
+                seq += 1
+    mdict = sorted(pair_set, key=lambda p: (-counts[p], first[p]))
+    blob_len = 0
+    seen = set()
+    strs_len = 0
+    n_res = 0
+    for e, res in zip(ENTRIES, residency):
+        if not res:
+            continue
+        stream = encode_stream(e[8], mdict)
+        if stream not in seen:
+            seen.add(stream)
+            blob_len += len(stream)
+        strs_len += len(e[1]) + 1 + len(e[2]) + 1
+        n_res += 1
+    return 4 * len(mdict) + blob_len + strs_len + 2 * n_res
+
+
 def main():
     poc = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
     main_c = os.path.join(poc, "master", "main.c")
     slave_h = os.path.join(poc, "common", "library_slave.h")
 
-    # ---- residency: greedy in authoring order -------------------
+    # ---- residency -----------------------------------------------
+    # Pass 1 (forced): MASTER_KEEP, plus any entry that cannot be
+    # fetched at all (image over the RAM fetch limits).
     residency = []          # True = master-resident
-    master_pair_set = set()
-    spent = 0
     for kind, base, label, mp, in_m, out_m, q, tri, steps in ENTRIES:
         pairs = order_pairs(steps)
-        new_pairs = [p for p in pairs if p not in master_pair_set]
         stream_len = len(encode_stream(steps, pairs))
-        marginal = 4 * len(new_pairs) + stream_len
         img_len = 3 + 4 * len(pairs) + len(base) + 1 + len(label) + 1 \
             + stream_len
         slave_ok = len(pairs) <= FETCH_MAX_PAIRS and img_len <= FETCH_IMG_MAX
-        if base in MASTER_KEEP:
-            residency.append(True)
-            spent += marginal
-            for p in new_pairs:
-                master_pair_set.add(p)
+        if not slave_ok and base not in MASTER_KEEP:
+            print(f"WARNING: {base} exceeds the fetch limits; "
+                  f"forced master-resident")
+        residency.append(base in MASTER_KEEP or not slave_ok)
+    # Pass 2 (gates): logic gates join the master in GATE_PRIORITY
+    # order while the exact data growth over the pass-1 baseline
+    # stays within MASTER_DATA_GROWTH_BUDGET. A gate that does not
+    # fit stays slave-resident; later, cheaper gates still get
+    # their turn.
+    base_size = master_data_size(residency)
+    by_base = {e[1]: i for i, e in enumerate(ENTRIES)}
+    for base in GATE_PRIORITY:
+        i = by_base[base]
+        if residency[i]:
             continue
-        if spent + marginal <= MASTER_DICT_STREAM_BUDGET or not slave_ok:
-            if spent + marginal > MASTER_DICT_STREAM_BUDGET and not slave_ok:
-                print(f"WARNING: {base} fits neither budget nor fetch "
-                      f"limits; forced master-resident")
-            residency.append(True)
-            spent += marginal
-            for p in new_pairs:
-                master_pair_set.add(p)
-        else:
-            residency.append(False)
+        trial = list(residency)
+        trial[i] = True
+        if master_data_size(trial) - base_size \
+                <= MASTER_DATA_GROWTH_BUDGET:
+            residency = trial
+    master_pair_set = set()
+    for (kind, base, label, mp, in_m, out_m, q, tri, steps), res \
+            in zip(ENTRIES, residency):
+        if res:
+            master_pair_set.update(order_pairs(steps))
     # final master dictionary order: by global use across master entries
     counts = {}
     first = {}
