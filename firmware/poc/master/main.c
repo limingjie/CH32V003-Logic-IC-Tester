@@ -1,11 +1,17 @@
 /*
  * main.c — Lite-16 POC MASTER (U1, CH32V003F4P6).
  *
- * Stage 0 + Stage 1 of the identification funnel (FIRMWARE-PLAN
- * §7), and nothing else: an unpowered pairwise diode scan over all
- * 16 socket contacts, then a power-map match against the built-in
- * table. No MOSFETs are fitted in this POC, so nothing can power
- * the DUT — the scan only ever moves microamps through 330 ohm.
+ * The identification funnel (FIRMWARE-PLAN §7): Stage 0 + Stage 1
+ * unpowered (pairwise diode scan over all 16 socket contacts, then
+ * a power-map match against the built-in table), and — since the
+ * powered POC extension — Stages 2 + 3 on the three fitted MOSFET
+ * channels (VCC contact 16 on the slave, GND contacts 7/8 here):
+ * the §7 fight-probe classification, then the §7 family-signature
+ * release test on the pins classified INPUT (so outputs cannot
+ * vote on the family), powered only after a match the fitted
+ * gates can serve. See the powered-stages section below for the safety
+ * shape; the short version is that power_on() is the only way any
+ * gate turns on, and it is reachable only from a qualifying match.
  *
  * Test polarities are the plan's settled Rev-3 ones:
  *   GND test (primary): return R driven HIGH, X weakly pulled DOWN.
@@ -256,6 +262,433 @@ static const powermap_t MAPS[] = {
 };
 #define NMAPS (sizeof(MAPS) / sizeof(MAPS[0]))
 
+static int pin_to_contact(int pin, int span)
+{
+	if (span == 16) return pin;
+	if (span == 14) return pin <= 7 ? pin : pin + 2;
+	return pin <= 4 ? pin : pin + 8; /* span 8 */
+}
+
+/* ------------------------------------------------------------------ */
+/* Powered stages (Stage 2 + Stage 3) — POC extension.                 */
+/*                                                                     */
+/* Exactly three of the design's nine MOSFETs are fitted in this       */
+/* build (pinmap-v4.csv):                                              */
+/*   Q9  VCC -> contact 16, CJ2301, gate = SLAVE PC0 (active LOW,      */
+/*       100k pull-up = OFF at reset) — driven via CMD_SET_GATES.      */
+/*   Q6  GND -> contact 8,  CJ2302, gate = MASTER PD0 (active HIGH,    */
+/*       100k pull-down = OFF at reset).                               */
+/*   Q5  GND -> contact 7,  CJ2302, gate = MASTER PC3 (active HIGH,    */
+/*       100k pull-down = OFF at reset).                               */
+/* PD0 / PC3 are not DUT channels on the master and PC0 is not a       */
+/* DUT channel on the slave (pinmap_poc.h), so gate pins never         */
+/* collide with the channel tables. F1 (PTC) is in the 5 V feed.       */
+/*                                                                     */
+/* Safety shape (plan §6): power_on() below is the ONLY function       */
+/* that can turn any gate ON, and run_powered_stages() calls it        */
+/* only after a Stage-1 match (exact, or the §7 GND-unique             */
+/* provisional) on a map the fitted gates can serve. GND on            */
+/* first, VCC off first — in every path including faults; the          */
+/* single documented exception is the fault path, where the            */
+/* master's GND stays on for up to 1 s while the slave's 500 ms        */
+/* protocol watchdog guarantees its VCC gate drops. Powered            */
+/* time is hard-bounded at 10 s from power_on.                         */
+
+#define GATE_GND8_PIN PD0 /* Q6 gate (master, active HIGH) */
+#define GATE_GND7_PIN PC3 /* Q5 gate (master, active HIGH) */
+
+/* Bring-up (plan §6): port clocks are already on (funGpioInitAll
+ * ran first); preload both latches LOW (OFF for these N-channel
+ * gates) BEFORE setting the pins to output mode. Called once
+ * from main(), before the first scan and before any bus use of
+ * the gates. */
+static void gates_master_init(void)
+{
+	funDigitalWrite(GATE_GND8_PIN, FUN_LOW);
+	funDigitalWrite(GATE_GND7_PIN, FUN_LOW);
+	funPinMode(GATE_GND8_PIN, GPIO_CFGLR_OUT_10Mhz_PP);
+	funPinMode(GATE_GND7_PIN, GPIO_CFGLR_OUT_10Mhz_PP);
+}
+
+/* The ONLY writer of the master's gate pins after init. Only
+ * contacts 7 and 8 have gates fitted; anything else is a no-op
+ * (the servable-map check keeps such contacts out entirely). */
+static void gate_gnd_set(int contact, int on)
+{
+	/* Braces are load-bearing: funDigitalWrite is a macro that
+	 * expands to a braced block, so a braceless if/else chain
+	 * around it does not compile. */
+	if (contact == 8) {
+		funDigitalWrite(GATE_GND8_PIN, on ? FUN_HIGH : FUN_LOW);
+	} else if (contact == 7) {
+		funDigitalWrite(GATE_GND7_PIN, on ? FUN_HIGH : FUN_LOW);
+	}
+}
+
+static const powermap_t *pwr_map; /* map currently applied */
+static int      pwr_active;       /* one of our gates is on */
+static uint32_t pwr_since;        /* bus_now() at power_on */
+#define PWR_LIMIT_MS 10000        /* hard bound on powered time */
+
+static int read_mv(int contact)
+{
+	return (int)((uint32_t)read_contact(contact) * 5000u / 1023u);
+}
+
+/*
+ * Fresh-ack rule (plan §6): a SET_GATES is only believed once a
+ * POLL that was SENT AFTER it reports the slave's gate latch in
+ * the requested state (POLL_STATUS_VCC_ON). The bus is
+ * single-master and the slave speaks only when spoken to, so
+ * that reply cannot predate the SET_GATES it confirms.
+ */
+static int gates_confirm_vcc(int want_on)
+{
+	frame_t f;
+	if (!bus_cmd(CMD_POLL, NULL, 0, &f) || f.len < 2) return 0;
+	return ((f.payload[1] & POLL_STATUS_VCC_ON) != 0) == !!want_on;
+}
+
+static int gates_set_vcc(int on)
+{
+	uint8_t b = on ? GATE_BIT_VCC16 : 0;
+	frame_t f;
+	if (!bus_cmd(CMD_SET_GATES, &b, 1, &f) ||
+	    f.len < 1 || f.payload[0] != BUS_ACK)
+		return 0;
+	return gates_confirm_vcc(on);
+}
+
+/*
+ * Fault removal (plan §6 bus-error rule, POC form): channels
+ * Hi-Z at once; the master's GND gate STAYS ON while VCC-off is
+ * retried for up to 1 s — the slave's protocol watchdog drops
+ * its gate within 500 ms of its last valid frame regardless —
+ * then GND goes off last. Used for bus faults, unconfirmed gate
+ * states and rail faults while powered.
+ */
+static void power_abort(const char *tag)
+{
+	all_contacts_hiz();
+	uint32_t t0 = bus_now();
+	int confirmed = 0;
+	while ((uint32_t)(bus_now() - t0) < BUS_MS(1000)) {
+		if (gates_set_vcc(0)) { confirmed = 1; break; }
+		Delay_Ms(10);
+	}
+	if (pwr_map) gate_gnd_set(pwr_map->gnd, 0);
+	pwr_active = 0;
+	printf("[SCAN] %s - power removed under fault rules (VCC %s, GND held, then released).\r\n",
+	       tag, confirmed ? "off, confirmed"
+	                      : "unconfirmed - the slave watchdog drops it within 500 ms");
+}
+
+/* Normal removal: VCC off first (confirmed), then GND (§6). */
+static void power_off(void)
+{
+	if (!pwr_active) return;
+	all_contacts_hiz(); /* §6: channels Hi-Z before power removal */
+	if (!gates_set_vcc(0)) {
+		power_abort("BUS ERR - VCC-off unconfirmed during power_off");
+		return;
+	}
+	gate_gnd_set(pwr_map->gnd, 0);
+	pwr_active = 0;
+	printf("  Power off: VCC contact 16 OFF (confirmed), GND contact %d OFF.\r\n",
+	       pwr_map->gnd);
+}
+
+/*
+ * The ONLY path that turns any gate ON. The caller guarantees a
+ * Stage-1 match on a servable map. Order is the §6 rule:
+ * channels Hi-Z, GND on, 1 ms settle, VCC on, fresh-ack confirm.
+ * Any failure lands in the fault-removal path.
+ */
+static int power_on(const powermap_t *m)
+{
+	all_contacts_hiz(); /* all channels Hi-Z before any gate moves */
+	pwr_map = m;
+	pwr_since = bus_now();
+	gate_gnd_set(m->gnd, 1); /* GND first, every map (§6) */
+	pwr_active = 1;
+	Delay_Ms(1);             /* §6 settle */
+	printf("  GND contact %d ON (%s).\r\n", m->gnd,
+	       m->gnd == 8 ? "master PD0" : "master PC3");
+	if (!gates_set_vcc(1)) {
+		power_abort("BUS ERR - VCC gate state unconfirmed during power-on");
+		return 0;
+	}
+	printf("  VCC contact 16 ON (slave PC0) - confirmed fresh via POLL.\r\n");
+	return 1;
+}
+
+static int power_expired(void)
+{
+	return pwr_active &&
+	       (uint32_t)(bus_now() - pwr_since) > BUS_MS(PWR_LIMIT_MS);
+}
+
+/* §7 release test for any contact, in millivolts (-1 on bus
+ * failure). Slave-side pins run the timed sequence on the slave
+ * (CMD_RELTEST): the ~3 us sample point cannot be orchestrated
+ * over a millisecond bus. */
+static int release_test_mv(int contact)
+{
+	int li = chan_index_of_contact(contact);
+	if (li >= 0)
+		return (int)((uint32_t)chan_release_test(li) * 5000u / 1023u);
+	for (int i = 0; i < NCHAN; i++) {
+		if (POC_SLAVE_CONTACTS[i] == contact) {
+			uint8_t idx = (uint8_t)i;
+			frame_t f;
+			if (!bus_cmd(CMD_RELTEST, &idx, 1, &f) || f.len < 2) {
+				bus_fault = 1;
+				return -1;
+			}
+			uint16_t adc = (uint16_t)(f.payload[0] |
+			                          (f.payload[1] << 8));
+			return (int)((uint32_t)adc * 5000u / 1023u);
+		}
+	}
+	return -1;
+}
+
+#define RELEASE_LS_MV     500  /* §7 verdict threshold ~0.5 V */
+#define RELEASE_LS_MAX_MV 3800 /* §7: an LS input floats to at most
+                                * ~3.6 V; a node above this after
+                                * release is being DRIVEN high — not
+                                * an input signature, excluded */
+
+/* Pin classes recorded by Stage 3, consumed by the Stage-2
+ * family verdict: the release test runs only on INPUT pins. */
+#define PINCLS_POWER  0
+#define PINCLS_INPUT  1
+#define PINCLS_OUTPUT 2
+#define PINCLS_NC     3
+
+static void stage2_census(const powermap_t *m, int span)
+{
+	/* First powered action is read-only: every channel Hi-Z,
+	 * read the whole span, in DUT pin order. */
+	printf("  Pin voltages (powered, all channels Hi-Z):\r\n");
+	for (int pin = 1; pin <= span; pin++) {
+		int c = pin_to_contact(pin, span);
+		int mv = read_mv(c);
+		printf("  PIN %2d : %d.%02d V\r\n", pin,
+		       mv / 1000, (mv % 1000) / 10);
+	}
+	if (bus_fault) {
+		power_abort("BUS ERR - slave stopped answering during the powered census");
+		return;
+	}
+
+	/* §7 rail-collapse check: the VCC contact's own ADC reading
+	 * under load detects a near-dead short pulling the delivered
+	 * rail down — that is ALL it detects; it is not current
+	 * protection (the PTC and the 330 ohm channels are). The
+	 * 4.0 V / 0.5 V bounds are POC guard values: the plan
+	 * specifies the check, not the numbers. */
+	int vcc_mv = read_mv(m->vcc);
+	int gnd_mv = read_mv(m->gnd);
+	printf("  Delivered rail: VCC contact reads %d.%02d V, GND contact reads %d.%02d V.\r\n",
+	       vcc_mv / 1000, (vcc_mv % 1000) / 10,
+	       gnd_mv / 1000, (gnd_mv % 1000) / 10);
+	if (bus_fault) {
+		power_abort("BUS ERR - slave stopped answering at the rail check");
+		return;
+	}
+	if (vcc_mv < 4000 || gnd_mv > 500) {
+		power_abort("RAIL FAULT - delivered rail out of bounds (short or open gate)");
+		return;
+	}
+}
+
+/*
+ * Family signature (plan §7 Stage 2): the release test, run ONLY
+ * on pins Stage 3 classified INPUT. An output sitting LOW
+ * re-drives LOW after release and reads < 0.5 V —
+ * indistinguishable from a CMOS input — so release-testing every
+ * pin would let a chip's own outputs vote against its inputs
+ * (an LS part's outputs would call it CMOS, and the verdict for
+ * exactly the parts this tester exists to catch would come out
+ * "mixed"). Classification therefore runs first and this test
+ * never touches a known output — which is also strictly safer:
+ * known outputs are never driven LOW at all.
+ */
+static void stage2_family(const powermap_t *m, int span,
+                          const uint8_t *pin_class)
+{
+	printf("  Release test (family signature, INPUT pins only): drive LOW 10 us, sample at ~3 us, threshold 0.50 V.\r\n");
+	int ls = 0, cmos = 0;
+	for (int pin = 1; pin <= span && pwr_active; pin++) {
+		int c = pin_to_contact(pin, span);
+		if (c == m->vcc || c == m->gnd) continue;
+		if (pin_class[pin] != PINCLS_INPUT) continue;
+		int mv = release_test_mv(c);
+		if (mv < 0 || bus_fault) {
+			power_abort("BUS ERR - slave stopped answering during the release test");
+			return;
+		}
+		const char *band;
+		if (mv >= RELEASE_LS_MV && mv <= RELEASE_LS_MAX_MV) {
+			ls++;
+			band = "sources current - LS-class input";
+		} else if (mv > RELEASE_LS_MAX_MV) {
+			band = "driven HIGH - output-like, not an input signature";
+		} else {
+			cmos++;
+			band = "leakage only - CMOS-class input";
+		}
+		printf("  PIN %2d : %d.%02d V at ~3 us -> %s\r\n",
+		       pin, mv / 1000, (mv % 1000) / 10, band);
+		if (power_expired()) {
+			printf("  Power time limit (%d s) reached - removing power.\r\n",
+			       PWR_LIMIT_MS / 1000);
+			power_off();
+			return;
+		}
+	}
+	if (!pwr_active) return;
+	if (ls && !cmos)
+		printf("  Family: per-pin input currents consistent with 74LS (inputs source ~0.36 mA class).\r\n");
+	else if (cmos && !ls)
+		printf("  Family: per-pin input currents consistent with CMOS - 74HC / CD4000 (inputs leak <= 1 uA class; the release test does not split HC from CD4000).\r\n");
+	else if (ls && cmos)
+		printf("  Family: indeterminate - mixed input signatures (%d LS-class, %d CMOS-class pins).\r\n", ls, cmos);
+	else
+		printf("  Family: indeterminate - no input signature measured.\r\n");
+}
+
+/* §7 fight-probe thresholds — the plan's exact figures. */
+#define FIGHT_HIGH_MV 2200 /* before driving 0: fight iff node ABOVE ~2.2 V */
+#define FIGHT_LOW_MV   800 /* before driving 1: fight iff node BELOW ~0.8 V */
+#define FIGHT_SETTLE_US 200 /* the plan waits ~20 us for the node to
+                             * settle against the weak pull; the
+                             * Stage-0 bench lesson was that generous
+                             * settle never changed a verdict's kind,
+                             * so the POC waits 200 us. The thresholds
+                             * above are the plan's, unchanged. */
+
+/* Release the pin, pull it TOWARD the value about to be driven,
+ * wait, ADC-read (plan §7 Stage 3). Returns millivolts. The POC
+ * never actually drives the pin — the probe IS the test. */
+static int fight_probe_mv(int contact, int toward_one)
+{
+	set_contact(contact, toward_one ? CHMODE_PULLUP : CHMODE_PULLDN);
+	Delay_Us(FIGHT_SETTLE_US);
+	int mv = read_mv(contact);
+	set_contact(contact, CHMODE_HIZ);
+	return mv;
+}
+
+static void stage3_classify(const powermap_t *m, int span,
+                            int *n_in, int *n_out, uint8_t *pin_class)
+{
+	*n_in = 0;
+	*n_out = 0;
+	for (int pin = 1; pin <= span && pwr_active; pin++) {
+		int c = pin_to_contact(pin, span);
+		if (c == m->vcc) {
+			pin_class[pin] = PINCLS_POWER;
+			printf("  PIN %2d : VCC       power switch Q9 (slave PC0)\r\n", pin);
+			continue;
+		}
+		if (c == m->gnd) {
+			pin_class[pin] = PINCLS_POWER;
+			printf("  PIN %2d : GND       power switch %s\r\n", pin,
+			       m->gnd == 8 ? "Q6 (master PD0)" : "Q5 (master PC3)");
+			continue;
+		}
+		/* Probe toward 0: a pin holding the node ABOVE 2.2 V
+		 * against the pull-down is driving HIGH. */
+		int v0 = fight_probe_mv(c, 0);
+		if (bus_fault) {
+			power_abort("BUS ERR - slave stopped answering during classification");
+			return;
+		}
+		if (v0 > FIGHT_HIGH_MV) {
+			(*n_out)++;
+			pin_class[pin] = PINCLS_OUTPUT;
+			printf("  PIN %2d : OUTPUT    holds HIGH (%d.%02d V) against pull-down\r\n",
+			       pin, v0 / 1000, (v0 % 1000) / 10);
+			continue;
+		}
+		/* Probe toward 1: a pin holding the node BELOW 0.8 V
+		 * against the pull-up is driving LOW. */
+		int v1 = fight_probe_mv(c, 1);
+		if (bus_fault) {
+			power_abort("BUS ERR - slave stopped answering during classification");
+			return;
+		}
+		if (v1 < FIGHT_LOW_MV) {
+			(*n_out)++;
+			pin_class[pin] = PINCLS_OUTPUT;
+			printf("  PIN %2d : OUTPUT    holds LOW (%d.%02d V) against pull-up\r\n",
+			       pin, v1 / 1000, (v1 % 1000) / 10);
+			continue;
+		}
+		/* No drive-back on either probe: the pin follows the
+		 * pulls. Stage 0 arbitrates the label: a pin WITH diode
+		 * structure that follows pulls is an input; a pin with
+		 * none is not bonded to the die (NC). A disabled
+		 * tri-state output also lands on INPUT here — the known
+		 * POC limitation; only functional vectors can split
+		 * those, and vectors are later work. */
+		if (populated[c]) {
+			(*n_in)++;
+			pin_class[pin] = PINCLS_INPUT;
+			printf("  PIN %2d : INPUT     follows pull, no drive-back\r\n", pin);
+		} else {
+			pin_class[pin] = PINCLS_NC;
+			printf("  PIN %2d : NC/TRI-ST no diode structure in Stage 0, follows pull\r\n", pin);
+		}
+		if (power_expired()) {
+			printf("  Power time limit (%d s) reached - removing power.\r\n",
+			       PWR_LIMIT_MS / 1000);
+			power_off();
+			return;
+		}
+	}
+}
+
+static void run_powered_stages(const powermap_t *m, int span)
+{
+	/* Servable-map gate: the fitted gates reach exactly one VCC
+	 * contact (16) and two GND contacts (7, 8). Any other map is
+	 * refused here and never powered — this check, on top of
+	 * the Stage-1 match requirement, is the whole list of ways
+	 * in. There is no other caller of power_on(). */
+	if (m->vcc != 16 || (m->gnd != 7 && m->gnd != 8)) {
+		printf("[SCAN] Stage 2: SKIPPED - map \"%s\" needs VCC on contact %d, GND on contact %d; this POC fits gates only for VCC contact 16 and GND contacts 7/8.\r\n",
+		       m->name, m->vcc, m->gnd);
+		printf("[SCAN] No power applied. (The full Lite-16 fits all nine MOSFETs.)\r\n");
+		return;
+	}
+
+	printf("[SCAN] Stage 2: applying power (GND first, then VCC)\r\n");
+	if (!power_on(m)) return; /* the abort path already removed power */
+	stage2_census(m, span);
+	if (pwr_active) {
+		uint8_t pin_class[17] = { 0 };
+		int n_in = 0, n_out = 0;
+		printf("[SCAN] Stage 3: pin classification (fight probe, powered)\r\n");
+		stage3_classify(m, span, &n_in, &n_out, pin_class);
+		if (pwr_active) {
+			/* Stage 2's family verdict comes after Stage 3 by
+			 * design: the release test runs only on the pins
+			 * just classified INPUT, so the DUT's own outputs
+			 * cannot vote on the family (see stage2_family). */
+			stage2_family(m, span, pin_class);
+		}
+		if (pwr_active) {
+			printf("[SCAN] Result: %d inputs, %d outputs, power map \"%s\".\r\n",
+			       n_in, n_out, m->name);
+			power_off();
+		}
+	}
+	printf("[SCAN] POC stops here: functional test vectors are later work (no library in this build).\r\n");
+}
+
 static void analyze_and_report(void)
 {
 	pop_count = 0;
@@ -373,7 +806,10 @@ static void analyze_and_report(void)
 			printf("  Map = \"%s\" - GND signature match (no VCC-diode signature; the LS-family pattern).\r\n", hit->name);
 		else
 			printf("  Map = \"%s\" - exact match, no conflicts.\r\n", hit->name);
-		printf("[SCAN] POC stops here: powered stages are not fitted in this build.\r\n");
+		/* A qualifying match is the only door into the powered
+		 * stages; run_powered_stages itself refuses maps the
+		 * fitted gates cannot serve. */
+		run_powered_stages(hit, span);
 	} else {
 		/* Approved rule: the full dump appears only on NO MATCH. */
 		printf("  NO MATCH - no known power map has this signature. Full Stage-0 counts:\r\n");
@@ -399,7 +835,9 @@ static void do_scan(const char *trigger)
 int main(void)
 {
 	SystemInit();
-	funGpioInitAll(); /* port clocks before any funPinMode (chan_set) */
+	funGpioInitAll(); /* port clocks before any latch preload (§6) */
+	gates_master_init(); /* gate latches OFF before output mode,
+	                      * before the first scan (plan §6) */
 	funAnalogInit();
 	/* Plan Rev 6/7: ADC prescaler /8 set explicitly (6 MHz). */
 	RCC->CFGR0 = (RCC->CFGR0 & ~RCC_ADCPRE) | RCC_ADCPRE_DIV8;
@@ -410,7 +848,9 @@ int main(void)
 	bus_init();
 	Delay_Ms(50);
 
-	printf("\r\n[BOOT] Master ready.  CH32V003 @ 48 MHz, POC build (unpowered detection only).\r\n");
+	int boot_power_ok = 1; /* cleared if the slave's VCC gate
+	                        * cannot be confirmed OFF at boot */
+	printf("\r\n[BOOT] Master ready.  CH32V003 @ 48 MHz, POC build (Stages 0-3, three gates fitted).\r\n");
 	printf("[BOOT] Slave check ... ");
 	frame_t f;
 	if (bus_cmd(CMD_PING, NULL, 0, &f) && f.len >= 1 && f.payload[0] == BUS_ACK) {
@@ -436,7 +876,23 @@ int main(void)
 	} else {
 		printf("NO RESPONSE (check the PC6 bus wire and slave power).\r\n");
 	}
-	printf("[BOOT] Power switches: not fitted in this POC - the socket is never powered.\r\n");
+	printf("[BOOT] Power switches fitted: VCC contact 16 (slave PC0), GND contacts 8 (master PD0) / 7 (master PC3). All gates OFF.\r\n");
+	/* Gate sanity at boot: the slave's VCC gate must report OFF.
+	 * If it still reports ON after an ALL_OFF, the socket cannot
+	 * be trusted unpowered — refuse to scan at all. */
+	{
+		frame_t g;
+		if (bus_cmd(CMD_POLL, NULL, 0, &g) && g.len >= 2 &&
+		    (g.payload[1] & POLL_STATUS_VCC_ON)) {
+			printf("[BOOT] WARNING: slave reports VCC gate ON at boot - sending ALL_OFF.\r\n");
+			bus_cmd(CMD_ALL_OFF, NULL, 0, NULL);
+			if (!bus_cmd(CMD_POLL, NULL, 0, &g) || g.len < 2 ||
+			    (g.payload[1] & POLL_STATUS_VCC_ON)) {
+				printf("[BOOT] BUS ERR - VCC gate cannot be confirmed OFF; scans disabled.\r\n");
+				boot_power_ok = 0;
+			}
+		}
+	}
 
 	uint32_t boot = bus_now();
 	int auto_done = 0;
@@ -444,7 +900,8 @@ int main(void)
 
 	for (;;) {
 		/* One free scan 1 s after boot. */
-		if (!auto_done && (uint32_t)(bus_now() - boot) > BUS_MS(1000)) {
+		if (!auto_done && boot_power_ok &&
+		    (uint32_t)(bus_now() - boot) > BUS_MS(1000)) {
 			auto_done = 1;
 			do_scan("Auto scan (1 s after boot)");
 		}
@@ -457,7 +914,7 @@ int main(void)
 				press_votes = 0;
 				scan_armed = 1;
 			}
-			if (press_votes >= 2 && scan_armed) {
+			if (press_votes >= 2 && scan_armed && boot_power_ok) {
 				scan_armed = 0; /* one scan per press */
 				do_scan("Button pressed");
 			}

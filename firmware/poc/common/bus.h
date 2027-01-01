@@ -25,11 +25,16 @@
 #define BUS_MAX_PAY    20
 
 /* Commands (master -> slave). A response reuses the command code. */
-#define CMD_PING    0x01 /* resp: 1 byte, BUS_ACK */
-#define CMD_POLL    0x02 /* resp: 2 bytes, see the POLL payload below */
-#define CMD_SETCH   0x03 /* payload: 8 channel mode bytes; resp: BUS_ACK */
-#define CMD_READ    0x04 /* resp: 8 x uint16 ADC (LE) + 1 packed level byte */
-#define CMD_ALL_OFF 0x05 /* all slave channels Hi-Z; resp: BUS_ACK */
+#define CMD_PING      0x01 /* resp: 1 byte, BUS_ACK */
+#define CMD_POLL      0x02 /* resp: 2 bytes, see the POLL payload below */
+#define CMD_SETCH     0x03 /* payload: 8 channel mode bytes; resp: BUS_ACK */
+#define CMD_READ      0x04 /* resp: 8 x uint16 ADC (LE) + 1 packed level byte */
+#define CMD_ALL_OFF   0x05 /* all slave channels Hi-Z + gate OFF; resp: BUS_ACK */
+#define CMD_SET_GATES 0x06 /* payload: 1 byte bitmask (GATE_BIT_*); resp: BUS_ACK */
+#define CMD_RELTEST   0x07 /* payload: 1 byte channel index; resp: 2 bytes
+                            * ADC counts (LE) from the slave-local §7
+                            * release test (its timing is ~3 us — it
+                            * cannot be orchestrated over this bus) */
 #define BUS_ACK     0x5A
 
 /* CMD_POLL response payload:
@@ -39,6 +44,11 @@
  *           meaning; the slave itself never prints anything. */
 #define POLL_STATUS_HIZ    0x01 /* all slave channels currently Hi-Z */
 #define POLL_STATUS_WDTRIP 0x02 /* protocol watchdog forced ALL_OFF since boot */
+#define POLL_STATUS_VCC_ON 0x04 /* slave's VCC C16 gate latch is ON (PC0 low) */
+
+/* CMD_SET_GATES payload bits. This POC fits exactly ONE slave gate:
+ * Q9, the VCC switch for contact 16 (CJ2301 on U2 PC0, active LOW). */
+#define GATE_BIT_VCC16 0x01 /* 1 = VCC contact 16 ON */
 
 /* Channel mode codes (CMD_SETCH payload, channels.h applies them). */
 #define CHMODE_HIZ    0
