@@ -6,8 +6,8 @@
  * the result-screen layout can be eyeballed and diffed without
  * hardware. The text pages print as |...| lines; the IC
  * drawing (pixel work on the device) prints as the prototype's
- * five ASCII rows — letters, lead ticks, the shell with its
- * pin numbers, ticks, letters. The letter arrays below are the
+ * three ASCII rows — letters, the shell with its
+ * pin numbers, letters. The letter arrays below are the
  * Stage-3 classifications from real bench runs, in
  * socket-contact order (index 1..16), exactly as main.c's
  * ui_letters() builds them.

@@ -240,13 +240,11 @@ static char ui_lines[UI_ROWS][UI_COLS + 1];
 /* anchored to the bottom of the screen, centred horizontally, the    */
 /* body drawn at the part's real pin count (per-side 8 or 7 — a       */
 /* DIP-14's empty socket positions do not appear at all):             */
-/*   band 0 (page 5): top pin letters (DUT pins span..half+1) with    */
-/*                    a lead tick in the band's bottom 2 pixels;      */
+/*   band 0 (page 5): top pin letters (DUT pins span..half+1);        */
 /*   band 1 (page 6): the shell — continuous top/bottom borders,      */
 /*                    end caps, and the pin numbers 1..half inside    */
 /*                    in the 3x5 mini digits (UI_FONT 64..73);        */
-/*   band 2 (page 7): bottom pin letters (DUT pins 1..half) with a    */
-/*                    lead tick in the band's top 2 pixels.           */
+/*   band 2 (page 7): bottom pin letters (DUT pins 1..half).          */
 /* ui_draw_top/bot hold the per-pin letters in DUT pin order.         */
 
 #define UI_DRAW_PAGE0 5
@@ -260,26 +258,22 @@ static char ui_draw_bot[8]; /* DUT pins 1..half, left to right */
 /* Host mock-ups: "drawing" prints the screen to stdout so the
  * layout can be eyeballed and diffed without hardware
  * (tools/mock_result.c). Text pages are printed as |...|
- * lines; the IC drawing comes out as the prototype's five
- * ASCII rows (letters / ticks / shell / ticks / letters).
+ * lines; the IC drawing comes out as the prototype's three
+ * ASCII rows (letters / shell / letters).
  * Page updates are no-ops. */
 static void ui_draw_ascii(void)
 {
 	int half = ui_draw_half;
 	int start = 9 - half; /* first letter column, 3-char pitch */
 	char row[40];
-	for (int r = 0; r < 5; r++) {
+	for (int r = 0; r < 3; r++) {
 		memset(row, ' ', sizeof(row));
 		int len;
-		if (r == 0 || r == 4) {
+		if (r == 0 || r == 2) {
 			const char *letters = r == 0 ? ui_draw_top
 			                             : ui_draw_bot;
 			for (int i = 0; i < half; i++)
 				row[start + 3 * i] = letters[i];
-			len = start + 3 * (half - 1) + 1;
-		} else if (r == 1 || r == 3) {
-			for (int i = 0; i < half; i++)
-				row[start + 3 * i] = '|';
 			len = start + 3 * (half - 1) + 1;
 		} else {
 			row[start - 1] = '[';
@@ -354,13 +348,12 @@ static void ui_draw_band(int band)
 		ui_page[bl] = 0xFF;
 		ui_page[br] = 0xFF;
 	} else {
-		/* A letter band: 5x7 letters over the pin slots,
-		 * plus the lead tick — bottom 2 pixels in the top
-		 * band, top 2 pixels in the bottom band — at each
-		 * pin's centre column, joining letter to shell. */
+		/* A letter band: 5x7 letters over the pin slots.
+		 * No lead ticks: on the real panel they crowded the
+		 * letters (owner's bench verdict on the v3 screen),
+		 * so the shell band alone carries the pin positions. */
 		const char *letters = band == 0 ? ui_draw_top
 		                                : ui_draw_bot;
-		uint8_t tick = band == 0 ? 0xC0 : 0x03;
 		for (int i = 0; i < half; i++) {
 			char ch = letters[i];
 			if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
@@ -368,7 +361,6 @@ static void ui_draw_band(int band)
 			                           ? ch - 0x20 : '?' - 0x20];
 			int x = ui_slot_x(i);
 			for (int k = 0; k < 5; k++) ui_page[x + k] = g[k];
-			ui_page[x + 2] |= tick;
 		}
 	}
 	ui_send_page(UI_DRAW_PAGE0 + band);
@@ -497,19 +489,16 @@ static void ui_fault(const char *msg)
 
 static void ui_splash(void)
 {
-	/* Capability, not connections (owner, screen redesign):
-	 * what the tester can test, not how the screen is wired.
-	 * The ten natural lines (two of them blank) fit the 8-row
-	 * screen by dropping the blanks. */
+	/* Lean splash (owner, after the v3 bench check): the
+	 * 8-line capability list overwhelmed — title, the three
+	 * families on one line, and the instruction, with air
+	 * between them. Rows 2, 4 and 7 stay blank (ui_clear). */
 	ui_clear();
 	ui_set_line(0, "LOGIC IC TESTER");
 	ui_set_line(1, "LITE-16 AUTO-ID");
-	ui_set_line(2, "TESTS 74HC / 74LS");
-	ui_set_line(3, "AND CD4000 LOGIC");
-	ui_set_line(4, "DIP-14 AND DIP-16");
-	ui_set_line(5, "89 TESTS - 97 PARTS");
-	ui_set_line(6, "INSERT CHIP, PRESS");
-	ui_set_line(7, "THE TEST BUTTON");
+	ui_set_line(3, "74HC / 74LS / CD4000");
+	ui_set_line(5, "INSERT CHIP");
+	ui_set_line(6, "PRESS BUTTON TO TEST");
 	ui_draw();
 }
 
