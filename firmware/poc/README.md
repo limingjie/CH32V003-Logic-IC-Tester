@@ -1,4 +1,4 @@
-# Lite-16 POC firmware — unpowered detection + powered stages
+# Lite-16 POC firmware — unpowered detection + powered identification (Stages 0–4)
 
 A breadboard proof-of-concept for the Lite-16 logic IC tester:
 the identification funnel of FIRMWARE-PLAN §7. Two CH32V003F4P6,
@@ -15,29 +15,76 @@ and a report the master prints over SWIO.
   powering the chip. **This part is proven on hardware**
   (CD4017, 74HC132, and the founding fake "74LS191" all matched
   exactly, 2026-12-31).
-- **Stage 2 + Stage 3 (powered, NEW):** if — and only if — the
+- **Stage 2 + Stage 3 (powered):** if — and only if — the
   Stage-1 match is a map the three fitted gates can serve (VCC
   on contact 16, GND on contact 7 or 8), the tester powers the
   chip through the MOSFETs, runs the §7 fight-probe pin
-  classification (INPUT / OUTPUT / NC-TRI-ST), and then the §7
-  family-signature release test on the pins classified INPUT
-  only (LS vs CMOS) — outputs are never release-tested, so their
-  votes cannot pollute the family verdict. There is **no
-  automatic scan**: after the boot checks the master idles, and
-  a scan runs only when the button is pressed.
+  classification (INPUT / OUTPUT / NC-TRI-ST), an
+  **output-drive signature** (a loaded fight on each output:
+  HC outputs, tens of ohms, hold the node near their rail
+  against the 330 Ω; CD4000B outputs, hundreds of ohms, sag
+  toward mid-rail — a typicals-based *signature*, never proof),
+  and then the §7 family-signature release test on the pins
+  classified INPUT only (LS vs CMOS) — outputs are never
+  release-tested, so their votes cannot pollute the family
+  verdict. Together the release test and the drive signature
+  split the families three ways: 74LS / 74HC-class /
+  CD4000-class. There is **no automatic scan**: after the boot
+  checks the master idles, and a scan runs only when the button
+  is pressed.
+- **Stage 4 (powered, NEW): functional identification.** A
+  small data-driven library (in the spirit of FIRMWARE-PLAN §8)
+  of step tables — SET / PULSE_N / EXPECT / EXPECT_Z / COUNT —
+  run in the same powered session, but only for entries whose
+  expected INPUT/OUTPUT pin pattern matches the Stage-3
+  classification exactly (a special tri-state rule covers the
+  buffers; see below). Entries in this build: the counter
+  cluster **74191 / 74192 / 74193** (split by pin-14's role —
+  clock vs clear — and by count modulus, 10 vs 16, then
+  confirmed by async-load readback and reverse counting) and
+  the common DIP-14 gates **74HC00, 08, 32, 86** (one 7400
+  layout, split by truth table), **74HC132** (its *own* layout
+  — gate 2 sits on pins 4/5 → 6 — so it is split from the 00 by
+  pinout), **74HC02** (mirrored NOR layout), the hex inverters
+  **74HC04 / 74HC14 / CD40106B** (one layout), and the
+  tri-state buffers **74HC125 / 74HC126** (split by enable
+  polarity, with an EXPECT_Z check that a disabled output
+  really lets go). The result line composes the family prefix
+  from Stage 3 (74LS… / 74HC… / class wording).
+
+  *Tri-state matching rule:* a disabled tri-state output
+  classifies as INPUT at Stage 3, so the 125/126 entries do not
+  demand exact mask equality. They match when every pin the
+  entry will drive is classified INPUT and declared an input,
+  every entry output is classified OUTPUT or INPUT (never the
+  reverse), and no classified pin is left unexplained — and
+  their first steps hold the enables inactive and verify Z on
+  all outputs before enabling anything. The engine still never
+  drives an entry-declared output pin, on any entry.
 
 ## What this is / is not
 
-**Is:** Stages 0–3 of the funnel on a breadboard, with the
+**Is:** Stages 0–4 of the funnel on a breadboard, with the
 plan's power-sequencing and fault rules implemented in POC form.
 
-**Is not:** the tester. There is **no OLED**, no functional
-test library (Stage 3 classifies pins; it does not run test
-vectors, so a type is never *named*), and only **3 of the 9**
+**Is not:** the tester. There is **no OLED**, the Stage-4
+library holds only the counter cluster and the common gates
+listed above (not the full 29-type library of the plan, so most
+parts still end at a fingerprint), and only **3 of the 9**
 power MOSFETs are fitted — maps needing VCC/GND anywhere else
 (74x73, 74x90, DIP-8, 74x76…) are matched by Stage 1 and then
 politely refused, never powered. Thresholds are the plan's
 figures; the Phase-1 bench pass may calibrate them.
+
+**Honest limits of Stage 4:** static vectors cannot split
+Schmitt from non-Schmitt twins on a shared layout — a hex
+inverter is reported as "74HC04 / 74HC14" (or, with a weak
+drive signature, "CD40106-class"), never as one bare number.
+(The 74HC00 and 74HC132 are *not* such a pair: their pinouts
+differ, so each is named outright.) A counter whose drive
+signature is not HC-strong is reported as "74HC-class 19x" —
+CD4000 has no such part, but the wording stays a class, not a
+proof.
 
 ## Fitted power hardware (this build)
 
@@ -89,8 +136,14 @@ GND gates are local.
   anything else happens), followed by a read-only pin-voltage
   census.
 - **Bounded powered time.** Power comes off at the end of
-  Stage 3, on any fault, and unconditionally 10 s after
+  Stage 4, on any fault, and unconditionally 30 s after
   switch-on if anything hangs.
+- **Stage 4 drives only classified inputs.** The engine's one
+  drive path refuses any pin that is not both declared an
+  input by the running entry *and* classified INPUT by
+  Stage 3 — a wrong step table cannot drive an output or a
+  power pin. Entries whose pin pattern does not match the
+  classification are skipped without driving a single pin.
 - **Slave hardware IWDG (plan §5 layer b) — implemented.** The
   slave enables its IWDG at boot (≈ 500 ms nominal: LSI
   ≈ 128 kHz, prescaler /64, reload 1000) and feeds it once per
@@ -180,11 +233,11 @@ reset) the board:
 minichlink -T        # terminal-only mode; -T must be the last argument
 ```
 
-A standard-map part (this example is a DIP-14 part) now runs
-through the powered stages:
+A standard-map part (this example is the reference 74HC132)
+now runs through the powered stages:
 
 ```
-[BOOT] Master ready.  CH32V003 @ 48 MHz, POC build (Stages 0-3, three gates fitted).
+[BOOT] Master ready.  CH32V003 @ 48 MHz, POC build (Stages 0-4, three gates fitted).
 [BOOT] Slave check ... PING -> ACK
 [BOOT] Slave ready.
 [BOOT] Slave status (relayed via POLL): channels safe, button released.
@@ -216,13 +269,19 @@ through the powered stages:
   PIN  7 : GND       power switch Q5 (master PC3)
   PIN 14 : VCC       power switch Q9 (slave PC0)
   ...
+  PIN  3 : loaded drive holds node at 4.62 V -> strong drive (HC-class signature)
+  ...
+  Output drive: strong - HC-class outputs.
   Release test (family signature, INPUT pins only): drive LOW 10 us, sample at ~3 us, threshold 0.50 V.
   PIN  1 : 0.04 V at ~3 us -> leakage only - CMOS-class input
   ...
-  Family: per-pin input currents consistent with CMOS - 74HC / CD4000 (inputs leak <= 1 uA class; the release test does not split HC from CD4000).
+  Family: 74HC-class - CMOS inputs (release test) with a strong output-drive signature.
+[SCAN] Stage 4: functional identification
+  Candidate: quad 2-input NAND Schmitt (132 layout) - running vectors...
+  Identified: 74HC132.
 [SCAN] Result: 8 inputs, 4 outputs, power map "Standard DIP-14".
   Power off: VCC contact 16 OFF (confirmed), GND contact 7 OFF.
-[SCAN] POC stops here: functional test vectors are later work (no library in this build).
+[SCAN] POC stops here: the funnel ends at Stage 4 in this build (no OLED; three of nine power gates fitted).
 ```
 
 A matched map the fitted gates **cannot** serve (e.g. a 74HC73)
@@ -237,6 +296,17 @@ On a NO MATCH the full per-contact clamp-count table is dumped —
 per the approved console rule, the full dump appears only then.
 An empty socket reports "No chip detected".
 
+### Expected results on the reference parts
+
+- **74HC132** (genuine): Stage 4 pattern matches the 132-layout
+  NAND entry → `Identified: 74HC132.`
+- **CD4017**: its pin pattern (3 inputs / 11 outputs) matches no
+  library entry → "functional ID is not available for this pin
+  pattern in this build"; the Stage 0–3 fingerprint stands.
+- **The fake "74LS191"**: Stages 0–3 fingerprint it as a CMOS
+  counter on the 191/192/193 pattern; Stage 4 is expected to
+  name it — most likely `Identified: 74HC193.`
+
 ## Detection-logic simulation
 
 The Stage 0/1 analysis logic (thresholds, span rule, map table,
@@ -249,8 +319,21 @@ must hold), an empty socket, and a 74HC76:
 python3 tools/sim_detection.py   # 6/6 cases pass
 ```
 
-(The powered stages are not simulated; their mechanisms are the
-plan §7 procedures and are bench-verified instead.)
+The Stage-4 engine (pattern matcher, step executor, name
+composer) is mirrored in `tools/sim_stage4.py` against
+pin-level models written from the datasheets — the three
+counters, a static-output non-counter on the counter pattern,
+all the gate parts, and both buffers (with their outputs
+classified INPUT and as OUTPUT). Each model must be identified
+as exactly its own entry and rejected by all others:
+
+```
+python3 tools/sim_stage4.py   # all assertions pass
+```
+
+(The powered stages' analogue behaviour — fight probe, drive
+signature, release test — is not simulated; those mechanisms are
+the plan §7 procedures and are bench-verified instead.)
 
 ## Files
 
@@ -260,9 +343,12 @@ common/bus.h         §5 bus protocol: frames, CRC-8, soft-UART on PC6;
 common/pinmap_poc.h  channel tables (SLAVE_BUILD selects the half)
 common/channels.h    channel mode application + ADC/level reads
                      + the §7 release test (chan_release_test)
-master/main.c        scan, analysis, power sequencing, Stages 2/3,
+master/main.c        scan, analysis, power sequencing, Stages 2/3
+                     (classification, drive signature, family),
+                     Stage 4 functional ID (engine + library),
                      report via SWIO printf (relays the slave)
 slave/slave.c        pin executor + button + VCC gate (PC0)
                      + 500 ms protocol watchdog + hardware IWDG
 tools/sim_detection.py
+tools/sim_stage4.py
 ```

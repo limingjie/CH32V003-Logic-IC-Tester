@@ -6,10 +6,14 @@
  * a power-map match against the built-in table), and — since the
  * powered POC extension — Stages 2 + 3 on the three fitted MOSFET
  * channels (VCC contact 16 on the slave, GND contacts 7/8 here):
- * the §7 fight-probe classification, then the §7 family-signature
+ * the §7 fight-probe classification, an output-drive signature
+ * (loaded fight on the outputs), then the §7 family-signature
  * release test on the pins classified INPUT (so outputs cannot
  * vote on the family), powered only after a match the fitted
- * gates can serve. See the powered-stages section below for the safety
+ * gates can serve. Stage 4 (functional identification against a
+ * small data-driven library: the 74191/192/193 counter cluster
+ * and the common DIP-14 gates) runs last, in the same powered
+ * session. See the powered-stages section below for the safety
  * shape; the short version is that power_on() is the only way any
  * gate turns on, and it is reachable only from a qualifying match.
  *
@@ -46,6 +50,7 @@
  * below is the master relaying its own results and the slave's
  * bus replies to SWIO; the slave itself never prints.            */
 int printf(const char *format, ...);
+int snprintf(char *buffer, unsigned int buffer_len, const char *format, ...);
 
 /* ------------------------------------------------------------------ */
 /* Bus master: one transaction, <= 3 attempts (plan §5 retry cap).     */
@@ -292,7 +297,7 @@ static int pin_to_contact(int pin, int span)
 /* single documented exception is the fault path, where the            */
 /* master's GND stays on for up to 1 s while the slave's 500 ms        */
 /* protocol watchdog guarantees its VCC gate drops. Powered            */
-/* time is hard-bounded at 10 s from power_on.                         */
+/* time is hard-bounded at 30 s from power_on (Stage 4 included).      */
 
 #define GATE_GND8_PIN PD0 /* Q6 gate (master, active HIGH) */
 #define GATE_GND7_PIN PC3 /* Q5 gate (master, active HIGH) */
@@ -328,7 +333,8 @@ static void gate_gnd_set(int contact, int on)
 static const powermap_t *pwr_map; /* map currently applied */
 static int      pwr_active;       /* one of our gates is on */
 static uint32_t pwr_since;        /* bus_now() at power_on */
-#define PWR_LIMIT_MS 10000        /* hard bound on powered time */
+#define PWR_LIMIT_MS 30000        /* hard bound on powered time
+                                   * (30 s covers Stage 4's vectors) */
 
 static int read_mv(int contact)
 {
@@ -466,6 +472,24 @@ static int release_test_mv(int contact)
 #define PINCLS_OUTPUT 2
 #define PINCLS_NC     3
 
+/* Stage-3 by-products consumed by the family verdict and by
+ * Stage 4's name composition. out_high[pin] records which rail a
+ * classified OUTPUT was holding (1 = HIGH, 0 = LOW) so the loaded
+ * fight knows which way to push. drive_class is the output-drive
+ * signature verdict; fam_class is the release-test family. Both
+ * are reset at the top of run_powered_stages(). */
+#define DRV_INDET  0
+#define DRV_STRONG 1 /* HC-class drive signature */
+#define DRV_WEAK   2 /* CD4000-class drive signature */
+static int drive_class;
+static uint8_t out_high[17];
+
+#define FAM_NONE  0
+#define FAM_LS    1
+#define FAM_CMOS  2
+#define FAM_MIXED 3
+static int fam_class;
+
 static void stage2_census(const powermap_t *m, int span)
 {
 	/* §7 rail-collapse check FIRST, before the census, so a
@@ -555,14 +579,27 @@ static void stage2_family(const powermap_t *m, int span,
 		}
 	}
 	if (!pwr_active) return;
-	if (ls && !cmos)
+	if (ls && !cmos) {
+		fam_class = FAM_LS;
 		printf("  Family: per-pin input currents consistent with 74LS (inputs source ~0.36 mA class).\r\n");
-	else if (cmos && !ls)
-		printf("  Family: per-pin input currents consistent with CMOS - 74HC / CD4000 (inputs leak <= 1 uA class; the release test does not split HC from CD4000).\r\n");
-	else if (ls && cmos)
+	} else if (cmos && !ls) {
+		fam_class = FAM_CMOS;
+		/* The release test alone cannot split HC from CD4000;
+		 * the Stage-3 output-drive signature (typicals-based,
+		 * a signature and never proof) makes the split. */
+		if (drive_class == DRV_STRONG)
+			printf("  Family: 74HC-class - CMOS inputs (release test) with a strong output-drive signature.\r\n");
+		else if (drive_class == DRV_WEAK)
+			printf("  Family: CD4000-class - CMOS inputs (release test) with a weak output-drive signature.\r\n");
+		else
+			printf("  Family: per-pin input currents consistent with CMOS - 74HC / CD4000 (inputs leak <= 1 uA class; the release test does not split HC from CD4000).\r\n");
+	} else if (ls && cmos) {
+		fam_class = FAM_MIXED;
 		printf("  Family: indeterminate - mixed input signatures (%d LS-class, %d CMOS-class pins).\r\n", ls, cmos);
-	else
+	} else {
+		fam_class = FAM_NONE;
 		printf("  Family: indeterminate - no input signature measured.\r\n");
+	}
 }
 
 /* §7 fight-probe thresholds — the plan's exact figures. */
@@ -615,6 +652,7 @@ static void stage3_classify(const powermap_t *m, int span,
 		if (v0 > FIGHT_HIGH_MV) {
 			(*n_out)++;
 			pin_class[pin] = PINCLS_OUTPUT;
+			out_high[pin] = 1;
 			printf("  PIN %2d : OUTPUT    holds HIGH (%d.%02d V) against pull-down\r\n",
 			       pin, v0 / 1000, (v0 % 1000) / 10);
 			continue;
@@ -629,6 +667,7 @@ static void stage3_classify(const powermap_t *m, int span,
 		if (v1 < FIGHT_LOW_MV) {
 			(*n_out)++;
 			pin_class[pin] = PINCLS_OUTPUT;
+			out_high[pin] = 0;
 			printf("  PIN %2d : OUTPUT    holds LOW (%d.%02d V) against pull-up\r\n",
 			       pin, v1 / 1000, (v1 % 1000) / 10);
 			continue;
@@ -657,6 +696,665 @@ static void stage3_classify(const powermap_t *m, int span,
 	}
 }
 
+/*
+ * Output-drive signature (Stage 3 addition): a loaded fight on
+ * every pin classified OUTPUT. The channel drives the node the
+ * OTHER way through its 330 ohm (a HIGH output is driven LOW and
+ * vice versa), settles ~200 us, and reads where the node sits;
+ * the fight current is bounded by the 330 ohm at <= 15.2 mA —
+ * the Phase-0-proven bound — and each drive lasts ~200 us.
+ *
+ * Physics (typicals, NOT datasheet guarantees — this is a
+ * signature, never proof): an HC output's impedance is tens of
+ * ohms, so against a 330 ohm pull the node stays near the
+ * output's own rail (~4.6 V for a HIGH output driven down). A
+ * CD4000B output at 5 V is hundreds of ohms, so the same fight
+ * drags the node toward mid-rail (~2.6 V). Bands, mirrored for
+ * the two holding states:
+ *   HIGH output: >= 4.0 V strong, <= 3.2 V weak, else neither
+ *   LOW  output: <= 1.0 V strong, >= 1.8 V weak, else neither
+ * The chip-level verdict needs the determinate pins to agree;
+ * any split, or no determinate pin, is "mixed or indeterminate".
+ */
+static void stage3_drive(int span, const uint8_t *pin_class)
+{
+	int strong = 0, weak = 0, measured = 0;
+	for (int pin = 1; pin <= span && pwr_active; pin++) {
+		if (pin_class[pin] != PINCLS_OUTPUT) continue;
+		int c = pin_to_contact(pin, span);
+		set_contact(c, out_high[pin] ? CHMODE_DRIVE0 : CHMODE_DRIVE1);
+		Delay_Us(FIGHT_SETTLE_US);
+		int mv = read_mv(c);
+		set_contact(c, CHMODE_HIZ);
+		if (bus_fault) {
+			power_abort("BUS ERR - slave stopped answering during the drive signature");
+			return;
+		}
+		measured++;
+		int cls;
+		const char *band;
+		if (out_high[pin]) {
+			if (mv >= 4000)      { cls = DRV_STRONG; band = "strong drive (HC-class signature)"; }
+			else if (mv <= 3200) { cls = DRV_WEAK;   band = "weak drive (CD4000-class signature)"; }
+			else                 { cls = DRV_INDET;  band = "indeterminate drive signature"; }
+		} else {
+			if (mv <= 1000)      { cls = DRV_STRONG; band = "strong drive (HC-class signature)"; }
+			else if (mv >= 1800) { cls = DRV_WEAK;   band = "weak drive (CD4000-class signature)"; }
+			else                 { cls = DRV_INDET;  band = "indeterminate drive signature"; }
+		}
+		if (cls == DRV_STRONG) strong++;
+		else if (cls == DRV_WEAK) weak++;
+		printf("  PIN %2d : loaded drive holds node at %d.%02d V -> %s\r\n",
+		       pin, mv / 1000, (mv % 1000) / 10, band);
+		if (power_expired()) {
+			printf("  Power time limit (%d s) reached - removing power.\r\n",
+			       PWR_LIMIT_MS / 1000);
+			power_off();
+			return;
+		}
+	}
+	if (!pwr_active) return;
+	if (!measured) {
+		drive_class = DRV_INDET;
+		printf("  Output drive: not measured - no pins classified OUTPUT.\r\n");
+	} else if (strong && !weak) {
+		drive_class = DRV_STRONG;
+		printf("  Output drive: strong - HC-class outputs.\r\n");
+	} else if (weak && !strong) {
+		drive_class = DRV_WEAK;
+		printf("  Output drive: weak - CD4000-class outputs.\r\n");
+	} else {
+		drive_class = DRV_INDET;
+		printf("  Output drive: mixed or indeterminate.\r\n");
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* Stage 4 — functional identification (data-driven library, in the   */
+/* spirit of FIRMWARE-PLAN §8). An entry is a header {kind, base      */
+/* number, console label, power-map index, expected INPUT mask,       */
+/* expected OUTPUT mask (DUT pin numbers), Q pin list, tri-state      */
+/* flag} plus a step table. Step ops are compact structs: SET drives  */
+/* listed input pins to levels, PULSE_N pulses one pin, EXPECT reads  */
+/* listed pins and compares, EXPECT_Z requires listed pins to be     */
+/* high-impedance (follow a weak pull up AND down), COUNT clocks a    */
+/* pin and verifies a 4-bit count sequence and its modulus.          */
+/*                                                                     */
+/* Execution rules (structural, not by convention):                    */
+/*  - Stage 4 runs only in the Stage 2/3 powered session, and only    */
+/*    for entries whose masks match the Stage-3 classification:      */
+/*    exact equality for normal entries, the tri-state rule for      */
+/*    the 125/126 (below). A non-matching entry never drives a pin.  */
+/*  - The engine can only drive pins in s4_drive_ok, computed per    */
+/*    entry as (entry inputs) INTERSECT (pins classified INPUT).     */
+/*    s4_drive() refuses anything else, so no step table — however   */
+/*    wrong — can drive a pin classified OUTPUT or a power pin.     */
+/*  - Slave-side pins are driven/read through the existing bus       */
+/*    commands (SETCH/READ), so a slave-side "10 us" pulse is in     */
+/*    fact a SETCH round trip (~ms). The counters and gates here    */
+/*    are level/edge parts with no minimum clock width anywhere     */
+/*    near that, so the stretch is harmless; the plan's locally     */
+/*    timed PULSE_N on the owning MCU is a full-design refinement.  */
+/*                                                                     */
+/* Counter discrimination — the per-hypothesis state table.          */
+/* DATASHEET-CORRECTED roles (TI SN74HC191 / SN74HC193 and the       */
+/* Nexperia equivalents): all three parts share A=15, B=1, C=10,     */
+/* D=9, LOAD̅=11 (asynchronous), QA=3, QB=2, QC=6, QD=7 — the load   */
+/* mechanism is IDENTICAL on all three. What changes is pins 4/5/14: */
+/*                                                                     */
+/*   pin    74191 hypothesis          74192/193 hypothesis           */
+/*   4      CTEN̅ enable (H = hold)    CPD down clock (idle H)        */
+/*   5      D/U̅ direction             CPU up clock (idle H)          */
+/*          (L = up, H = down — TI)                                  */
+/*   14     CLK (rising-edge count)   CLR clear (H, asynchronous)    */
+/*   12/13  MAX/MIN, RCO̅ outputs      CO̅, BO̅ outputs               */
+/*                                                                     */
+/* (Two traps from early drafts do NOT exist: LOAD̅ is pin 11 on     */
+/* all three, and C/D sit on pins 10/9 on all three. The real traps */
+/* are the 4/5/14 role changes above.) Rest state for every entry:  */
+/* pin4=H, pin5=H, pin14=L, pin11=H, data=0 — under 191 that reads  */
+/* "disabled, no clock"; under 192/193 "clocks idle, no clear, no   */
+/* load". Every driven pin is a true input under all three          */
+/* hypotheses, so every step is harmless under all three. Two      */
+/* independent observations separate the parts:                      */
+/*   (1) pin 14's role: load 5 through the common load, pulse pin   */
+/*       14 with pin 4 held H — a 192/193 CLEARS (Q=0); a 191       */
+/*       HOLDS (Q=5, its clock is inhibited). The 191 entry         */
+/*       expects 5, the 192/193 entries expect 0.                   */
+/*   (2) the count modulus: COUNT up from 0 wraps at 10 (192) or    */
+/*       16 (193); the 191 counts on pin 14 (modulus 16).           */
+/* The winner is confirmed both ways: async-load 5 and read it      */
+/* back, then count a few steps in the reverse direction.           */
+/*                                                                     */
+/* Tri-state rule (74HC125/126): at Stage 3 a disabled tri-state     */
+/* output classifies as INPUT, so exact mask equality would reject  */
+/* the very parts the entries describe. A tri-state entry matches   */
+/* when every pin it will drive is classified INPUT and declared an */
+/* input, every entry output is classified OUTPUT or INPUT (never  */
+/* the reverse, never NC/power), and no classified pin is left      */
+/* unexplained. The entries' first steps hold the enables inactive  */
+/* and EXPECT_Z every output before anything is enabled, and the    */
+/* engine still never drives an entry-declared output pin.          */
+
+#define PB(p) ((uint16_t)(1u << ((p) - 1)))
+
+enum { OP_END = 0, OP_SET, OP_PULSE_N, OP_EXPECT, OP_EXPECT_Z, OP_COUNT };
+
+typedef struct {
+	uint8_t  op;
+	uint8_t  pin;     /* OP_PULSE_N / OP_COUNT: clock pin (DUT no.) */
+	uint8_t  cnt;     /* OP_PULSE_N: pulses; OP_COUNT: max pulses */
+	uint8_t  dir;     /* OP_COUNT: 0 = up, 1 = down */
+	uint8_t  exp_mod; /* OP_COUNT: expected modulus; 0 = steps only */
+	uint16_t mask;    /* OP_SET / OP_EXPECT / OP_EXPECT_Z: pins */
+	uint16_t values;  /* OP_SET / OP_EXPECT: levels */
+} step_t;
+
+#define S_SET(m, v)          { OP_SET,      0,   0,    0, 0,    (uint16_t)(m), (uint16_t)(v) }
+#define S_PULSE(p, n)        { OP_PULSE_N,  (p), (n),  0, 0,    0, 0 }
+#define S_EXP(m, v)          { OP_EXPECT,   0,   0,    0, 0,    (uint16_t)(m), (uint16_t)(v) }
+#define S_EXPZ(m)            { OP_EXPECT_Z, 0,   0,    0, 0,    (uint16_t)(m), 0 }
+#define S_CNT(p, d, mod, mx) { OP_COUNT,    (p), (mx), (d), (mod), 0, 0 }
+#define S_END                { OP_END,      0,   0,    0, 0,    0, 0 }
+
+enum { EK_COUNTER, EK_NAND00, EK_NAND132, EK_AND08, EK_OR32, EK_XOR86,
+       EK_NOR02, EK_INV, EK_BUF125, EK_BUF126 };
+
+typedef struct {
+	uint8_t     kind;
+	const char *base;    /* "193", "00", ... — no family prefix */
+	const char *label;   /* candidate-line description */
+	uint8_t     map_idx; /* index into MAPS[] */
+	uint16_t    in_mask, out_mask; /* DUT pin numbers, bit = pin-1 */
+	uint8_t     q[4];    /* COUNT: QA, QB, QC, QD pin numbers */
+	uint8_t     tristate;
+	const step_t *steps;
+} libentry_t;
+
+/* --- Counter step tables (DIP-16, Standard DIP-16 map) ------------ */
+
+#define CTR_IN   (PB(1)|PB(4)|PB(5)|PB(9)|PB(10)|PB(11)|PB(14)|PB(15))
+#define CTR_OUT  (PB(2)|PB(3)|PB(6)|PB(7)|PB(12)|PB(13))
+#define CTR_Q    (PB(3)|PB(2)|PB(6)|PB(7))
+#define CTR_REST (PB(4)|PB(5)|PB(11))            /* clocks idle, no load */
+#define CTR_LD5  (PB(15)|PB(10)|PB(4)|PB(5)|PB(11)) /* data = 5, rest held */
+
+static const step_t STEPS_193[] = {
+	S_SET(CTR_IN, CTR_REST),
+	S_SET(CTR_IN, CTR_LD5),              /* present 5 on A..D */
+	S_SET(PB(11), 0),                    /* LOAD̅ assert (async, all three) */
+	S_SET(PB(11), PB(11)),               /* LOAD̅ release — Q = 5 */
+	S_EXP(CTR_Q, PB(3)|PB(6)),           /* readback: Q = 5 */
+	S_SET(PB(14), PB(14)),               /* pin-14 probe: CLR on this part */
+	S_SET(PB(14), 0),
+	S_EXP(CTR_Q|PB(12)|PB(13), PB(12)|PB(13)), /* Q = 0, CO̅/BO̅ idle HIGH */
+	S_CNT(5, 0, 16, 20),                 /* CPU up-count: modulus 16 */
+	S_SET(CTR_IN, CTR_LD5),
+	S_SET(PB(11), 0),
+	S_SET(PB(11), PB(11)),
+	S_EXP(CTR_Q, PB(3)|PB(6)),           /* load confirmation: Q = 5 */
+	S_PULSE(4, 3),                       /* CPD down-count: 5 -> 4 -> 3 -> 2 */
+	S_EXP(CTR_Q, PB(2)),                 /* Q = 2 */
+	S_SET(CTR_IN, CTR_REST),
+	S_END
+};
+
+static const step_t STEPS_192[] = {
+	S_SET(CTR_IN, CTR_REST),
+	S_SET(CTR_IN, CTR_LD5),
+	S_SET(PB(11), 0),
+	S_SET(PB(11), PB(11)),
+	S_EXP(CTR_Q, PB(3)|PB(6)),
+	S_SET(PB(14), PB(14)),
+	S_SET(PB(14), 0),
+	S_EXP(CTR_Q|PB(12)|PB(13), PB(12)|PB(13)),
+	S_CNT(5, 0, 10, 20),                 /* CPU up-count: modulus 10 (BCD) */
+	S_SET(CTR_IN, CTR_LD5),
+	S_SET(PB(11), 0),
+	S_SET(PB(11), PB(11)),
+	S_EXP(CTR_Q, PB(3)|PB(6)),
+	S_PULSE(4, 3),
+	S_EXP(CTR_Q, PB(2)),
+	S_SET(CTR_IN, CTR_REST),
+	S_END
+};
+
+static const step_t STEPS_191[] = {
+	S_SET(CTR_IN, CTR_REST),             /* pin4=H (hold), pin5=H (D/U̅=down, level only) */
+	S_SET(CTR_IN, CTR_LD5),
+	S_SET(PB(11), 0),
+	S_SET(PB(11), PB(11)),               /* Q = 5 */
+	S_EXP(CTR_Q, PB(3)|PB(6)),
+	S_SET(PB(14), PB(14)),               /* CLK edge while CTEN̅ = H: no count */
+	S_SET(PB(14), 0),
+	S_EXP(CTR_Q, PB(3)|PB(6)),           /* Q still 5 — pin 14 is a clock, not a clear */
+	S_SET(CTR_IN, CTR_REST),             /* data back to 0 */
+	S_SET(PB(11), 0),
+	S_SET(PB(11), PB(11)),               /* Q = 0 */
+	S_EXP(CTR_Q, 0),
+	S_SET(CTR_IN, PB(11)),               /* pin4=L enable, pin5=L D/U̅ = UP (TI) */
+	S_CNT(14, 0, 16, 20),                /* CLK up-count: modulus 16 */
+	S_SET(CTR_IN, CTR_LD5),
+	S_SET(PB(11), 0),
+	S_SET(PB(11), PB(11)),
+	S_EXP(CTR_Q, PB(3)|PB(6)),           /* Q = 5 */
+	S_SET(CTR_IN, PB(15)|PB(10)|PB(5)|PB(11)), /* pin4=L enable, pin5=H D/U̅ = DOWN */
+	S_PULSE(14, 2),                      /* 5 -> 4 -> 3 */
+	S_EXP(CTR_Q, PB(3)|PB(2)),           /* Q = 3 */
+	S_SET(CTR_IN, CTR_REST),
+	S_END
+};
+
+/* --- Quad-gate step tables (DIP-14, Standard DIP-14 map) ---------- */
+/* Staggered parallel vectors: in every round the four gates see     */
+/* four DIFFERENT input combos, and across the four rounds each gate */
+/* sees all of 00/01/10/11 — a bridge between adjacent pins corrupts */
+/* at least one gate's combo in at least one round.                  */
+
+#define QG_IN  (PB(1)|PB(2)|PB(5)|PB(6)|PB(9)|PB(10)|PB(12)|PB(13))
+#define QG_OUT (PB(3)|PB(4)|PB(8)|PB(11))
+/* rounds as (G1,G2,G3,G4) combos: R1 00/01/10/11, R2 01/10/11/00,
+ * R3 10/11/00/01, R4 11/00/01/10 */
+#define QG_R1 (PB(6)|PB(9)|PB(12)|PB(13))
+#define QG_R2 (PB(2)|PB(5)|PB(9)|PB(10))
+#define QG_R3 (PB(1)|PB(5)|PB(6)|PB(13))
+#define QG_R4 (PB(1)|PB(2)|PB(10)|PB(12))
+
+#define QUAD_STEPS(EXP1, EXP2, EXP3, EXP4) \
+	S_SET(QG_IN, QG_R1), S_EXP(QG_OUT, (EXP1)), \
+	S_SET(QG_IN, QG_R2), S_EXP(QG_OUT, (EXP2)), \
+	S_SET(QG_IN, QG_R3), S_EXP(QG_OUT, (EXP3)), \
+	S_SET(QG_IN, QG_R4), S_EXP(QG_OUT, (EXP4)), \
+	S_END
+
+static const step_t STEPS_NAND00[] = { QUAD_STEPS(
+	PB(3)|PB(4)|PB(8),  PB(3)|PB(4)|PB(11),
+	PB(3)|PB(8)|PB(11), PB(4)|PB(8)|PB(11)) };
+static const step_t STEPS_AND08[] = { QUAD_STEPS(
+	PB(11), PB(8), PB(4), PB(3)) };
+static const step_t STEPS_OR32[] = { QUAD_STEPS(
+	PB(4)|PB(8)|PB(11), PB(3)|PB(4)|PB(8),
+	PB(3)|PB(4)|PB(11), PB(3)|PB(8)|PB(11)) };
+static const step_t STEPS_XOR86[] = { QUAD_STEPS(
+	PB(4)|PB(8), PB(3)|PB(4), PB(3)|PB(11), PB(8)|PB(11)) };
+
+/* 74HC132: its OWN pinout (Nexperia/TI 74HC132) — gate 2 sits on
+ * pins 4/5 -> 6, not 5/6 -> 4. It does not share the 7400 layout,
+ * so the 00 and the 132 are split by pinout, not by truth table. */
+#define N132_IN  (PB(1)|PB(2)|PB(4)|PB(5)|PB(9)|PB(10)|PB(12)|PB(13))
+#define N132_OUT (PB(3)|PB(6)|PB(8)|PB(11))
+static const step_t STEPS_NAND132[] = {
+	S_SET(N132_IN, PB(5)|PB(9)|PB(12)|PB(13)),  S_EXP(N132_OUT, PB(3)|PB(6)|PB(8)),
+	S_SET(N132_IN, PB(2)|PB(4)|PB(9)|PB(10)),  S_EXP(N132_OUT, PB(3)|PB(6)|PB(11)),
+	S_SET(N132_IN, PB(1)|PB(4)|PB(5)|PB(13)),  S_EXP(N132_OUT, PB(3)|PB(8)|PB(11)),
+	S_SET(N132_IN, PB(1)|PB(2)|PB(10)|PB(12)), S_EXP(N132_OUT, PB(6)|PB(8)|PB(11)),
+	S_END
+};
+
+/* 74HC02 NOR: mirrored layout (Nexperia 74HC02) — outputs on the
+ * corner pins {1,4,10,13}, inputs {2,3,5,6,8,9,11,12}. */
+#define N02_IN  (PB(2)|PB(3)|PB(5)|PB(6)|PB(8)|PB(9)|PB(11)|PB(12))
+#define N02_OUT (PB(1)|PB(4)|PB(10)|PB(13))
+static const step_t STEPS_NOR02[] = {
+	S_SET(N02_IN, PB(6)|PB(8)|PB(11)|PB(12)),  S_EXP(N02_OUT, PB(1)),
+	S_SET(N02_IN, PB(3)|PB(5)|PB(8)|PB(9)),    S_EXP(N02_OUT, PB(13)),
+	S_SET(N02_IN, PB(2)|PB(5)|PB(6)|PB(12)),   S_EXP(N02_OUT, PB(10)),
+	S_SET(N02_IN, PB(2)|PB(3)|PB(9)|PB(11)),   S_EXP(N02_OUT, PB(4)),
+	S_END
+};
+
+/* Hex inverters 74HC04 / 74HC14 / CD40106B: one shared layout. */
+#define INV_IN  (PB(1)|PB(3)|PB(5)|PB(9)|PB(11)|PB(13))
+#define INV_OUT (PB(2)|PB(4)|PB(6)|PB(8)|PB(10)|PB(12))
+static const step_t STEPS_INV[] = {
+	S_SET(INV_IN, 0),                    S_EXP(INV_OUT, INV_OUT),
+	S_SET(INV_IN, INV_IN),               S_EXP(INV_OUT, 0),
+	S_SET(INV_IN, PB(1)|PB(5)|PB(11)),   S_EXP(INV_OUT, PB(4)|PB(8)|PB(12)),
+	S_SET(INV_IN, PB(3)|PB(9)|PB(13)),   S_EXP(INV_OUT, PB(2)|PB(6)|PB(10)),
+	S_END
+};
+
+/* Tri-state buffers 74HC125 (OE̅ active LOW) / 74HC126 (OE active
+ * HIGH): one layout (Renesas HD74HC125/126) — OE {1,4,10,13},
+ * A {2,5,9,12}, Y {3,6,8,11}. First steps hold the enables
+ * INACTIVE and prove Z on every output before enabling anything. */
+#define BUF_IN  (PB(1)|PB(2)|PB(4)|PB(5)|PB(9)|PB(10)|PB(12)|PB(13))
+#define BUF_OUT (PB(3)|PB(6)|PB(8)|PB(11))
+#define BUF_OE  (PB(1)|PB(4)|PB(10)|PB(13))
+#define BUF_A   (PB(2)|PB(5)|PB(9)|PB(12))
+static const step_t STEPS_BUF125[] = {
+	S_SET(BUF_IN, BUF_OE),        S_EXPZ(BUF_OUT),  /* OE̅=H: disabled, A=0 */
+	S_SET(BUF_IN, BUF_OE|BUF_A),  S_EXPZ(BUF_OUT),  /* A=1: still Z */
+	S_SET(BUF_IN, 0),             S_EXP(BUF_OUT, 0),          /* enabled, A=0 */
+	S_SET(BUF_IN, BUF_A),         S_EXP(BUF_OUT, BUF_OUT),    /* A=1 */
+	S_SET(BUF_IN, PB(2)|PB(9)),   S_EXP(BUF_OUT, PB(3)|PB(8)), /* stagger */
+	S_SET(BUF_IN, BUF_OE),        S_EXPZ(BUF_OUT),  /* disabled again */
+	S_END
+};
+static const step_t STEPS_BUF126[] = {
+	S_SET(BUF_IN, 0),             S_EXPZ(BUF_OUT),  /* OE=L: disabled, A=0 */
+	S_SET(BUF_IN, BUF_A),         S_EXPZ(BUF_OUT),  /* A=1: still Z */
+	S_SET(BUF_IN, BUF_OE),        S_EXP(BUF_OUT, 0),          /* enabled, A=0 */
+	S_SET(BUF_IN, BUF_OE|BUF_A),  S_EXP(BUF_OUT, BUF_OUT),    /* A=1 */
+	S_SET(BUF_IN, BUF_OE|PB(2)|PB(9)), S_EXP(BUF_OUT, PB(3)|PB(8)),
+	S_SET(BUF_IN, 0),             S_EXPZ(BUF_OUT),  /* disabled again */
+	S_END
+};
+
+/* The library. map_idx: 0 = Standard DIP-16, 1 = Standard DIP-14. */
+static const libentry_t LIB[] = {
+	{ EK_COUNTER, "193", "counter 193",            0, CTR_IN,  CTR_OUT,  { 3, 2, 6, 7 }, 0, STEPS_193 },
+	{ EK_COUNTER, "192", "counter 192",            0, CTR_IN,  CTR_OUT,  { 3, 2, 6, 7 }, 0, STEPS_192 },
+	{ EK_COUNTER, "191", "counter 191",            0, CTR_IN,  CTR_OUT,  { 3, 2, 6, 7 }, 0, STEPS_191 },
+	{ EK_NAND00,  "00",  "quad 2-input NAND (7400 layout)", 1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_NAND00 },
+	{ EK_AND08,   "08",  "quad 2-input AND (7400 layout)",  1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_AND08 },
+	{ EK_OR32,    "32",  "quad 2-input OR (7400 layout)",   1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_OR32 },
+	{ EK_XOR86,   "86",  "quad 2-input XOR (7400 layout)",  1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_XOR86 },
+	{ EK_NAND132, "132", "quad 2-input NAND Schmitt (132 layout)", 1, N132_IN, N132_OUT, { 0, 0, 0, 0 }, 0, STEPS_NAND132 },
+	{ EK_NOR02,   "02",  "quad 2-input NOR (02 layout)",   1, N02_IN, N02_OUT, { 0, 0, 0, 0 }, 0, STEPS_NOR02 },
+	{ EK_INV,     "04",  "hex inverter",           1, INV_IN,  INV_OUT,  { 0, 0, 0, 0 }, 0, STEPS_INV },
+	{ EK_BUF125,  "125", "quad tri-state buffer, OE active LOW",  1, BUF_IN, BUF_OUT, { 0, 0, 0, 0 }, 1, STEPS_BUF125 },
+	{ EK_BUF126,  "126", "quad tri-state buffer, OE active HIGH", 1, BUF_IN, BUF_OUT, { 0, 0, 0, 0 }, 1, STEPS_BUF126 },
+};
+#define NLIB (sizeof(LIB) / sizeof(LIB[0]))
+
+/* --- Stage-4 engine ------------------------------------------------ */
+
+static int      s4_span;
+static uint16_t s4_cls_in, s4_cls_out; /* Stage-3 classification masks */
+static uint16_t s4_drive_ok;  /* pins the running entry may drive:
+                               * entry inputs ∩ classified INPUT —
+                               * the ONLY pins s4_drive() will touch */
+static uint16_t s4_probe_ok;  /* pins EXPECT_Z may pull: the entry's
+                               * declared outputs (pulls are not drives,
+                               * but they are routed through a checked
+                               * helper all the same) */
+static uint8_t  s4_level[17]; /* shadow of driven levels, per DUT pin */
+static int      s4_modulus;   /* modulus recorded by the last COUNT */
+
+#define S4_LOGIC_MV 2000 /* ADC threshold for reading a DUT output:
+                          * LS VOH(min) is 2.7 V and CMOS outputs sit
+                          * at the rails, so 2.0 V splits both with
+                          * margin. (Digital reads are useless here:
+                          * Hi-Z channels are in analog mode, whose
+                          * input buffer reads 0.) */
+
+/* The single checked drive path. Returns 0 ok, -1 refused/fault. */
+static int s4_drive(int pin, int level)
+{
+	if (!(s4_drive_ok & PB(pin))) return -1; /* structural refusal */
+	set_contact(pin_to_contact(pin, s4_span),
+	            level ? CHMODE_DRIVE1 : CHMODE_DRIVE0);
+	s4_level[pin] = (uint8_t)(level != 0);
+	return bus_fault ? -1 : 0;
+}
+
+static int s4_read(int pin)
+{
+	return read_mv(pin_to_contact(pin, s4_span)) >= S4_LOGIC_MV;
+}
+
+static int s4_read_q(const libentry_t *e)
+{
+	int v = 0;
+	for (int i = 0; i < 4; i++)
+		if (s4_read(e->q[i])) v |= 1 << i;
+	return v;
+}
+
+/* One full pulse returning to the starting level: exactly one
+ * rising edge per pulse, whichever level the pin rests at (the
+ * counters' clocks idle HIGH on 192/193, LOW on the 191's CLK). */
+static int s4_pulse(int pin, int n)
+{
+	for (int i = 0; i < n; i++) {
+		int cur = s4_level[pin];
+		if (s4_drive(pin, !cur) < 0) return -1;
+		Delay_Us(10);
+		if (s4_drive(pin, cur) < 0) return -1;
+		Delay_Us(10);
+		if (bus_fault) return -1;
+	}
+	return 0;
+}
+
+/* Hi-Z check for EXPECT_Z: the pin must FOLLOW a weak pull up
+ * (above the plan's 2.2 V fight threshold) and a weak pull down
+ * (below 0.8 V). A driven pin holds against one of the pulls. */
+static int s4_is_z(int pin)
+{
+	if (!(s4_probe_ok & PB(pin))) return -1;
+	int c = pin_to_contact(pin, s4_span);
+	set_contact(c, CHMODE_PULLUP);
+	Delay_Us(FIGHT_SETTLE_US);
+	int up = read_mv(c);
+	set_contact(c, CHMODE_PULLDN);
+	Delay_Us(FIGHT_SETTLE_US);
+	int dn = read_mv(c);
+	set_contact(c, CHMODE_HIZ);
+	if (bus_fault) return -1;
+	return (up > FIGHT_HIGH_MV && dn < FIGHT_LOW_MV) ? 1 : 0;
+}
+
+static void s4_release_entry(const libentry_t *e)
+{
+	for (int pin = 1; pin <= 16; pin++) {
+		if (e->in_mask & PB(pin)) {
+			set_contact(pin_to_contact(pin, s4_span), CHMODE_HIZ);
+			s4_level[pin] = 0;
+		}
+	}
+}
+
+/* Execute one step. Returns 1 = ok, 0 = expectation failed (entry
+ * is a no-match), -1 = bus fault / refused drive. Failure detail
+ * is printed as it happens — the bench log should say exactly
+ * which step rejected the part. */
+static int s4_exec_step(const libentry_t *e, const step_t *s, int idx)
+{
+	switch (s->op) {
+	case OP_SET:
+		for (int pin = 1; pin <= 16; pin++) {
+			if (!(s->mask & PB(pin))) continue;
+			if (s4_drive(pin, (s->values & PB(pin)) != 0) < 0) {
+				printf("      step %d SET: drive refused or bus fault on pin %d\r\n", idx, pin);
+				return -1;
+			}
+		}
+		return bus_fault ? -1 : 1;
+	case OP_PULSE_N:
+		if (s4_pulse(s->pin, s->cnt) < 0) {
+			printf("      step %d PULSE_N: bus fault on pin %d\r\n", idx, s->pin);
+			return -1;
+		}
+		return 1;
+	case OP_EXPECT:
+		for (int pin = 1; pin <= 16; pin++) {
+			if (!(s->mask & PB(pin))) continue;
+			int want = (s->values & PB(pin)) != 0;
+			int got = s4_read(pin);
+			if (bus_fault) return -1;
+			if (got != want) {
+				printf("      step %d EXPECT: pin %d reads %d, expected %d\r\n",
+				       idx, pin, got, want);
+				return 0;
+			}
+		}
+		return 1;
+	case OP_EXPECT_Z:
+		for (int pin = 1; pin <= 16; pin++) {
+			if (!(s->mask & PB(pin))) continue;
+			int z = s4_is_z(pin);
+			if (z < 0) return -1;
+			if (!z) {
+				printf("      step %d EXPECT_Z: pin %d is driven, not high-Z\r\n",
+				       idx, pin);
+				return 0;
+			}
+		}
+		return 1;
+	case OP_COUNT: {
+		int mod = s->exp_mod ? s->exp_mod : 16;
+		int prev = s4_read_q(e);
+		if (bus_fault) return -1;
+		for (int i = 0; i < s->cnt; i++) {
+			if (s4_pulse(s->pin, 1) < 0) return -1;
+			int q = s4_read_q(e);
+			if (bus_fault) return -1;
+			int want = s->dir == 0 ? (prev + 1) % mod
+			                       : (prev + mod - 1) % mod;
+			if (q != want) {
+				printf("      step %d COUNT: after pulse %d Q reads %d, expected %d\r\n",
+				       idx, i + 1, q, want);
+				return 0;
+			}
+			if (s->exp_mod &&
+			    ((s->dir == 0 && prev == mod - 1 && q == 0) ||
+			     (s->dir != 0 && prev == 0 && q == mod - 1))) {
+				s4_modulus = mod; /* wrap observed: modulus proven */
+				return 1;
+			}
+			prev = q;
+		}
+		if (s->exp_mod) {
+			printf("      step %d COUNT: no wrap within %d pulses (modulus %d not seen)\r\n",
+			       idx, s->cnt, mod);
+			return 0;
+		}
+		return 1; /* steps-only mode: every step incremented right */
+	}
+	default:
+		return 1;
+	}
+}
+
+static int s4_run_entry(const libentry_t *e)
+{
+	s4_drive_ok = (uint16_t)(e->in_mask & s4_cls_in);
+	s4_probe_ok = e->out_mask;
+	s4_modulus = 0;
+	memset(s4_level, 0, sizeof(s4_level));
+	for (int i = 0; e->steps[i].op != OP_END; i++) {
+		int r = s4_exec_step(e, &e->steps[i], i + 1);
+		if (r <= 0) {
+			s4_release_entry(e);
+			return r;
+		}
+		if (power_expired()) {
+			printf("  Power time limit (%d s) reached - removing power.\r\n",
+			       PWR_LIMIT_MS / 1000);
+			power_off();
+			return -1;
+		}
+	}
+	s4_release_entry(e);
+	return 1;
+}
+
+/* Pattern gate: may this entry run against this classification? */
+static int s4_pattern_match(const libentry_t *e)
+{
+	if (!e->tristate)
+		return e->in_mask == s4_cls_in && e->out_mask == s4_cls_out;
+	/* Tri-state rule (see the Stage-4 header comment). */
+	if (e->in_mask & ~s4_cls_in) return 0;   /* a driven pin is not INPUT */
+	if (e->out_mask & ~(s4_cls_in | s4_cls_out)) return 0; /* output is NC/power/other */
+	if (s4_cls_out & ~e->out_mask) return 0; /* an output the entry doesn't declare */
+	if (s4_cls_in & ~(e->in_mask | e->out_mask)) return 0; /* an unexplained input */
+	return 1;
+}
+
+/* Compose the honest name: family prefix from Stage 3, the twin
+ * caveats where static vectors cannot split a pair, and class
+ * wording (never a bare 74-number) when the drive signature does
+ * not support one. */
+static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
+{
+	const char *pfx = NULL; /* "74LS" / "74HC" when fully supported */
+	if (fam_class == FAM_LS) pfx = "74LS";
+	else if (fam_class == FAM_CMOS && drive_class == DRV_STRONG) pfx = "74HC";
+
+	switch (e->kind) {
+	case EK_COUNTER:
+		if (pfx)
+			snprintf(buf, n, "%s%s", pfx, e->base);
+		else if (fam_class == FAM_CMOS)
+			snprintf(buf, n, "74HC-class %s (CMOS family; drive signature does not confirm HC — CD4000 has no such part)", e->base);
+		else
+			snprintf(buf, n, "74-series %s (family signature indeterminate)", e->base);
+		break;
+	case EK_INV:
+		/* 04 / 14 / 40106 share this layout and one truth table;
+		 * only the drive signature separates the classes, and
+		 * nothing here separates 04 from 14. */
+		if (fam_class == FAM_LS)
+			snprintf(buf, n, "74LS04 / 74LS14 (Schmitt split not available)");
+		else if (fam_class == FAM_CMOS && drive_class == DRV_STRONG)
+			snprintf(buf, n, "hex inverter, HC-class (74HC04 / 74HC14)");
+		else if (fam_class == FAM_CMOS && drive_class == DRV_WEAK)
+			snprintf(buf, n, "CD40106-class hex inverter");
+		else
+			snprintf(buf, n, "hex inverter, CMOS-class (74HC04 / 74HC14 / CD40106 not split)");
+		break;
+	default: /* numbered gates and buffers */
+		if (pfx)
+			snprintf(buf, n, "%s%s", pfx, e->base);
+		else if (fam_class == FAM_CMOS && drive_class == DRV_WEAK)
+			snprintf(buf, n, "%s, CD4000-class drive signature", e->label);
+		else if (fam_class == FAM_CMOS)
+			snprintf(buf, n, "74HC-class %s (drive signature indeterminate)", e->label);
+		else
+			snprintf(buf, n, "%s (family signature indeterminate)", e->label);
+		break;
+	}
+}
+
+static void stage4_identify(const powermap_t *m, int span,
+                            const uint8_t *pin_class)
+{
+	printf("[SCAN] Stage 4: functional identification\r\n");
+	s4_span = span;
+	s4_cls_in = 0;
+	s4_cls_out = 0;
+	for (int pin = 1; pin <= span; pin++) {
+		if (pin_class[pin] == PINCLS_INPUT)       s4_cls_in  |= PB(pin);
+		else if (pin_class[pin] == PINCLS_OUTPUT) s4_cls_out |= PB(pin);
+	}
+
+	int eligible = 0, identified = 0;
+	for (unsigned i = 0; i < NLIB && pwr_active; i++) {
+		const libentry_t *e = &LIB[i];
+		if (&MAPS[e->map_idx] != m) continue;   /* wrong power map */
+		if (!s4_pattern_match(e)) continue;     /* wrong pin pattern:
+		                                         * not one pin driven */
+		eligible++;
+		printf("  Candidate: %s - running vectors...\r\n", e->label);
+		int r = s4_run_entry(e);
+		if (bus_fault) {
+			power_abort("BUS ERR - slave stopped answering during Stage 4");
+			return;
+		}
+		if (!pwr_active) return; /* power-limit path already acted */
+		if (r == 1) {
+			char name[128];
+			s4_compose_name(e, name, sizeof(name));
+			if (e->kind == EK_COUNTER && s4_modulus)
+				printf("  Identified: %s (COUNT modulus %d confirmed).\r\n",
+				       name, s4_modulus);
+			else
+				printf("  Identified: %s.\r\n", name);
+			identified = 1;
+			break;
+		}
+		printf("    -> no match.\r\n");
+	}
+	if (!pwr_active) return;
+	if (!eligible)
+		printf("[SCAN] Stage 4: functional ID is not available for this pin pattern in this build.\r\n");
+	else if (!identified)
+		printf("[SCAN] Stage 4: functional ID found no match - the Stage 0-3 fingerprint above stands as the result.\r\n");
+}
+
 static void run_powered_stages(const powermap_t *m, int span)
 {
 	/* Servable-map gate: the fitted gates reach exactly one VCC
@@ -672,6 +1370,8 @@ static void run_powered_stages(const powermap_t *m, int span)
 	}
 
 	printf("[SCAN] Stage 2: applying power (GND first, then VCC)\r\n");
+	drive_class = DRV_INDET; /* per-scan state for Stages 3/4 */
+	fam_class = FAM_NONE;
 	if (!power_on(m)) return; /* the abort path already removed power */
 	stage2_census(m, span);
 	if (pwr_active) {
@@ -679,6 +1379,11 @@ static void run_powered_stages(const powermap_t *m, int span)
 		int n_in = 0, n_out = 0;
 		printf("[SCAN] Stage 3: pin classification (fight probe, powered)\r\n");
 		stage3_classify(m, span, &n_in, &n_out, pin_class);
+		if (pwr_active) {
+			/* Drive signature next, while the classification
+			 * is fresh: it loads only known outputs. */
+			stage3_drive(span, pin_class);
+		}
 		if (pwr_active) {
 			/* Stage 2's family verdict comes after Stage 3 by
 			 * design: the release test runs only on the pins
@@ -696,13 +1401,19 @@ static void run_powered_stages(const powermap_t *m, int span)
 			if (!gates_confirm_vcc(1)) {
 				power_abort("BUS ERR - VCC lost while powered (slave watchdog); results discarded");
 			} else {
-				printf("[SCAN] Result: %d inputs, %d outputs, power map \"%s\".\r\n",
-				       n_in, n_out, m->name);
-				power_off();
+				/* Stage 4 in the same powered session, gated
+				 * by the re-confirmed rail like everything
+				 * else above. */
+				stage4_identify(m, span, pin_class);
+				if (pwr_active) {
+					printf("[SCAN] Result: %d inputs, %d outputs, power map \"%s\".\r\n",
+					       n_in, n_out, m->name);
+					power_off();
+				}
 			}
 		}
 	}
-	printf("[SCAN] POC stops here: functional test vectors are later work (no library in this build).\r\n");
+	printf("[SCAN] POC stops here: the funnel ends at Stage 4 in this build (no OLED; three of nine power gates fitted).\r\n");
 }
 
 /*
@@ -885,7 +1596,7 @@ int main(void)
 
 	int boot_power_ok = 1; /* cleared if the slave's VCC gate
 	                        * cannot be confirmed OFF at boot */
-	printf("\r\n[BOOT] Master ready.  CH32V003 @ 48 MHz, POC build (Stages 0-3, three gates fitted).\r\n");
+	printf("\r\n[BOOT] Master ready.  CH32V003 @ 48 MHz, POC build (Stages 0-4, three gates fitted).\r\n");
 	printf("[BOOT] Slave check ... ");
 	frame_t f;
 	if (bus_cmd(CMD_PING, NULL, 0, &f) && f.len >= 1 && f.payload[0] == BUS_ACK) {
