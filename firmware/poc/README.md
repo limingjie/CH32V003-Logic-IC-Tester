@@ -225,7 +225,7 @@ Needs a RISC-V GCC toolchain (`riscv64-unknown-elf-gcc` or
 `riscv-none-elf-gcc`) — the same one the other ch32fun projects use.
 
 ```
-cd master && make build            # -> main_oled.bin (OLED build, the default)
+cd master && make build            # -> main.bin (OLED product build, the default)
 cd master && make DEBUG=1 build    # -> main.bin (SWIO console build)
 cd ../slave && make build          # -> slave.bin
 ```
@@ -236,8 +236,9 @@ CH32V003-Segment-LCD repo, plan Rev 8), clocked at the full
 48 MHz via each directory's `funconfig.h`.
 
 **OLED build of the master (Phase 3):** the default `make`
-above, same `main.c` compiled with `OLED_BUILD` defined by the
-Makefile (there is no separate OLED source file). No console
+above — one `main.c`, one binary (`main`); the Makefile's only
+definition is `DEBUG=1`, which selects the console build
+instead (printf live, the OLED code compiled out). No console
 printf at all in this build
 (the calls are macro-discarded, so the debug strings are never
 linked), and the plan's screens on an SSD1306/SSD1315 128×64
@@ -251,12 +252,14 @@ boundary — Stage 0 no longer looks frozen), a fault screen,
 and a result screen that always fits one 128×64 screen: the
 part name (wrapped, ≤ 3 lines; the hex-inverter union gets a
 compact two-line form — `HEX INVERTER` over
-`04/14/40106/4069/4584`), a combined family/map info line
-(dropped when a name needs all 3 lines), a pin map drawn like
-the physical chip (top row contacts 16..9, bottom row 1..8,
-shared column numbers; V = VCC, G = GND, I = input, O =
-output, X = NC, - = outside the span), and an IN/OUT count
-line. Driver and UI live in `master/oled.h`; the layout is
+`04/14/40106/4069/4584`; a fingerprint-only result shows
+`NO LIBRARY MATCH` with the family under it), a header line
+with the power pins in DUT numbering and the in/out counts
+(`VCC:16 GND:8 8IN 6OUT`), and a pin map drawn like the
+physical chip (top row contacts 16..9, the column numbers
+1..8 between the letter rows, bottom row contacts 1..8;
+V = VCC, G = GND, I = input, O = output, X = NC, - = outside
+the span). Driver and UI live in `master/oled.h`; the layout is
 pure text and can be exercised on the host with
 `tools/mock_result.c` (compile it with any C compiler and run
 it — it prints the result screens as text).
@@ -268,10 +271,9 @@ target chip's PD1 only, never both PD1s at once** (the two chips
 are identical and SWIO has no per-chip addressing — both would
 answer at once). The alternative is to hold the other chip in
 reset (its PD7 tied to GND) while flashing. A chip's identity is
-simply which firmware image is in it (`main.bin` or
-`main_oled.bin` → the chip wired
-to contacts 1–8, `slave.bin` → the chip wired to contacts 16–9),
-and the two chips talk over the PC6 bus wire.
+simply which firmware image is in it (`main.bin` → the chip
+wired to contacts 1–8, `slave.bin` → the chip wired to
+contacts 16–9), and the two chips talk over the PC6 bus wire.
 
 ```
 cd master && make flash    # with SWIO on U1's PD1 only

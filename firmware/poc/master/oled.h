@@ -1,10 +1,11 @@
 /*
- * oled.h — OLED build variant for the POC master (Phase 3).
+ * oled.h — OLED screens for the POC master (Phase 3).
  *
- * Compiled ONLY when OLED_BUILD is defined (the master
- * Makefile defines it for the default build; `make DEBUG=1`
- * builds the same main.c without it and keeps the SWIO
- * console). This variant follows FIRMWARE-PLAN Rev 8 §4:
+ * Included by main.c only in the product build: the DEBUG
+ * build (`make DEBUG=1` — the Makefile's one definition)
+ * compiles this header, and all OLED code with it, out and
+ * keeps the SWIO console. This build follows FIRMWARE-PLAN
+ * Rev 8 §4:
  * SSD1306 128x64 on U1's hardware I2C (PC1 = SDA, PC2 = SCL),
  * 100 kHz (CTLR2 FREQ = 48, CKCFGR CCR = 240 at 48 MHz APB1),
  * page-mode rendering (one 128-byte page buffer — a framebuffer
@@ -13,8 +14,8 @@
  * compatible, so this one command set serves both.
  *
  * What it does to the firmware's output: there is NO printf
- * in this variant (the plan's product has no console). main.c's
- * printf calls are macro-discarded under OLED_BUILD, so the
+ * in this build (the plan's product has no console). main.c's
+ * printf calls are macro-discarded here, so the
  * ~4.5 KB of debug strings are never linked; snprintf stays
  * (name composition writes to RAM buffers). The screens are
  * the plan's: a boot splash, a progress screen fed by
@@ -26,11 +27,10 @@
  * Owner's density rule: pack each screen, but a test RESULT
  * fits entirely on ONE screen — no scrolling. ui_result()
  * guarantees it: the name wraps to at most 3 lines, then a
- * combined family/map info line (dropped if the name needed
- * all 3 lines), a per-contact pin map drawn like the
- * physical chip, and an IN/OUT count line — 7 rows worst
- * case. The layout is pure text: tools/mock_result.c runs
- * it on the host (UI_HOST_TEST) and prints mock-ups.
+ * header with the power pins and the in/out counts, then a
+ * per-contact pin map drawn like the physical chip — 7 rows
+ * worst case. The layout is pure text: tools/mock_result.c
+ * runs it on the host (UI_HOST_TEST) and prints mock-ups.
  *
  * Failure behaviour: a missing or dead OLED must never break
  * the tester — every I2C wait is bounded, errors latch
@@ -42,12 +42,12 @@
 #include <stdarg.h>
 #include <string.h>
 
-/* No printf in this variant: every printf call in main.c is
+/* No printf in this build: every printf call in main.c is
  * discarded (arguments unevaluated — the firmware's printf
  * arguments are side-effect-free values and literals), so the
  * debug strings and ch32fun's weak printf are never linked.
- * main.c's own printf prototype is guarded out under
- * OLED_BUILD for the same reason. */
+ * main.c's own printf prototype is declared only under
+ * DEBUG for the same reason. */
 #define printf(...) ((void)0)
 
 /* ch32fun's snprintf (weak; stays in this variant — only the
@@ -368,17 +368,24 @@ static void ui_splash(void)
 
 /* ------------------------------------------------------------------ */
 /* Result screen — the whole verdict on ONE screen, never scrolled:   */
-/*   name lines    part name, word-wrapped, at most 3 lines           */
-/*   info line     "FAM:<family> <map>" — shown only when the name    */
-/*                 took at most 2 lines; a 3-line name drops it       */
+/*   name lines    part name, word-wrapped, at most 3 lines. With     */
+/*                 no name (fingerprint only), line 1 is              */
+/*                 "NO LIBRARY MATCH" and line 2 carries the          */
+/*                 family: "FINGERPRINT: <family>".                   */
+/*   header line   "VCC:16 GND:8 8IN 6OUT" — the power pins in DUT    */
+/*                 pin numbers, then the classification counts.       */
+/*                 (A two-digit count drops the space between         */
+/*                 the counts — "12IN2OUT" — to stay in 21 chars.)    */
+/*                 With no map applied the pins show as "--" and      */
+/*                 the counts are omitted.                            */
 /*   map rows      the socket drawn like the physical chip, pin-1     */
-/*                 end at the left: top row = contacts 16..9,         */
-/*                 bottom row = contacts 1..8, then the shared        */
-/*                 column numbers 1..8. Letters are per contact:      */
-/*                 V = VCC, G = GND, I = input, O = output,           */
+/*                 end at the left: top row = contacts 16..9, then    */
+/*                 the column numbers 1..8 BETWEEN the letter rows    */
+/*                 (the owner's layout — it reads like the part),     */
+/*                 bottom row = contacts 1..8. Letters are per        */
+/*                 contact: V = VCC, G = GND, I = input, O = output,  */
 /*                 X = NC, - = outside the part's span.               */
-/*   summary line  "IN:<n> OUT:<n>"                                   */
-/* Worst case is 3 + 0 + 3 + 1 = 7 of the 8 rows. With no power       */
+/* Worst case is 3 + 1 + 3 = 7 of the 8 rows. With no power           */
 /* (letters == NULL) the map rows carry the no-power advisory         */
 /* lines instead — there is no classification to draw.                */
 
@@ -415,8 +422,8 @@ static int ui_wrap_name(const char *name, int first_row)
 	return row;
 }
 
-static void ui_result(const char *name, const char *fam_short,
-                      const char *map_short, const char *letters,
+static void ui_result(const char *name, const char *fam_line,
+                      int vcc_pin, int gnd_pin, const char *letters,
                       int n_in, int n_out)
 {
 	ui_clear();
@@ -425,15 +432,35 @@ static void ui_result(const char *name, const char *fam_short,
 		row = ui_wrap_name(name, 0);
 	} else {
 		ui_set_line(0, "NO LIBRARY MATCH");
-		ui_set_line(1, "FINGERPRINT STANDS");
+		if (fam_line) {
+			char line[UI_COLS + 1];
+			snprintf(line, sizeof(line), "FINGERPRINT: %s", fam_line);
+			ui_set_line(1, line);
+		} else {
+			ui_set_line(1, "STAGE 0: UNKNOWN MAP");
+		}
 		row = 2;
 	}
-	if (row <= 2) {
-		char line[UI_COLS + 1];
-		snprintf(line, sizeof(line), "FAM:%s %s", fam_short, map_short);
-		ui_set_line(row++, line);
-	} else {
-		row = 3; /* a 3-line name: the info line gives way */
+	{
+		/* Scratch is wider than a screen line on purpose:
+		 * the header is composed at full length, the
+		 * two-digit-count fallback below shortens it, and
+		 * ui_set_line cuts whatever remains to 21 chars. */
+		char hdr[64];
+		if (vcc_pin > 0) {
+			snprintf(hdr, sizeof(hdr), "VCC:%d GND:%d %dIN %dOUT",
+			         vcc_pin, gnd_pin, n_in, n_out);
+			if (strlen(hdr) > UI_COLS)
+				/* Two-digit counts: the space between
+				 * the counts is the only slack in
+				 * the line. */
+				snprintf(hdr, sizeof(hdr),
+				         "VCC:%d GND:%d %dIN%dOUT",
+				         vcc_pin, gnd_pin, n_in, n_out);
+		} else {
+			snprintf(hdr, sizeof(hdr), "VCC:-- GND:--");
+		}
+		ui_set_line(row++, hdr);
 	}
 	if (letters) {
 		char line[UI_COLS + 1];
@@ -444,23 +471,19 @@ static void ui_result(const char *name, const char *fam_short,
 		}
 		line[m] = 0;
 		ui_set_line(row++, line);
+		ui_set_line(row++, "1 2 3 4 5 6 7 8");
 		m = 0;
 		for (int i = 0; i < 8; i++) { /* bottom row: contacts 1..8 */
 			if (m) line[m++] = ' ';
 			line[m++] = letters[1 + i];
 		}
 		line[m] = 0;
-		ui_set_line(row++, line);
-		ui_set_line(row++, "1 2 3 4 5 6 7 8");
-		snprintf(line, sizeof(line), "IN:%d OUT:%d", n_in, n_out);
 		ui_set_line(row, line);
 	} else {
 		/* No power was applied: no classification exists,
 		 * so the map rows carry the advisory lines. */
-		ui_set_line(row++, "MAP: NONE - NO POWER");
-		ui_set_line(row++, "STAGE 0: UNKNOWN MAP");
-		ui_set_line(row++, "CHECK SEATING / TYPE");
-		ui_set_line(row, "IN:- OUT:-");
+		ui_set_line(row++, "NO POWER APPLIED");
+		ui_set_line(row, "CHECK SEATING / TYPE");
 	}
 	ui_result_shown = 1;
 	ui_draw();

@@ -41,9 +41,11 @@
 #include "pinmap_poc.h"
 #include "bus.h"
 #include "channels.h"
-#ifdef OLED_BUILD
-#include "oled.h" /* OLED variant (Phase 3): replaces printf with
-               * the OLED log + result screens; see oled.h */
+#ifndef DEBUG
+#include "oled.h" /* Product build: replaces printf with the
+                 * OLED screens; see oled.h. The DEBUG build
+                 * (make DEBUG=1) compiles all of this out and
+                 * keeps the SWIO console instead. */
 static char ui_name[128]; /* Stage 4's composed name, for the
                            * result screen; empty = fingerprint only */
 #endif
@@ -54,7 +56,7 @@ static char ui_name[128]; /* Stage 4's composed name, for the
  * mini_* helpers, so printf is declared here. Every report line
  * below is the master relaying its own results and the slave's
  * bus replies to SWIO; the slave itself never prints.            */
-#ifndef OLED_BUILD
+#ifdef DEBUG
 int printf(const char *format, ...);
 #endif
 int snprintf(char *buffer, unsigned int buffer_len, const char *format, ...);
@@ -236,7 +238,7 @@ static void run_scan_matrix(void)
 		printf("  return contact %2d : GND clamps %2d, VCC clamps %2d%s\r\n",
 		       R, gnd_cnt[R], vcc_cnt[R],
 		       chan_index_of_contact(R) >= 0 ? "" : " (via slave)");
-#ifdef OLED_BUILD
+#ifndef DEBUG
 		/* Stage 0 is the long stage: one progress-bar unit
 		 * per return contact, plus one per later stage
 		 * boundary — 20 units over the whole scan. */
@@ -395,6 +397,7 @@ static void power_abort(const char *tag)
 		if (gates_set_vcc(0)) { confirmed = 1; break; }
 		Delay_Ms(10);
 	}
+	(void)confirmed; /* its only reader is the console line below */
 	if (pwr_map) gate_gnd_set(pwr_map->gnd, 0);
 	pwr_active = 0;
 	/* Fault-rule removal sequence (see the comment above):
@@ -403,7 +406,7 @@ static void power_abort(const char *tag)
 	printf("[SCAN] %s - power removed under fault rules (VCC %s).\r\n",
 	       tag, confirmed ? "off, confirmed"
 	                      : "unconfirmed - slave watchdog drops it in 500 ms");
-#ifdef OLED_BUILD
+#ifndef DEBUG
 	ui_fault(tag);
 #endif
 }
@@ -542,6 +545,10 @@ static void stage2_census(const powermap_t *m, int span)
 		int mv = read_mv(c);
 		printf("  PIN %2d : %d.%02d V\r\n", pin,
 		       mv / 1000, (mv % 1000) / 10);
+		(void)mv; /* the read itself is the census — it runs
+		           * the ADC/bus read for this contact and can
+		           * raise bus_fault; the value feeds only the
+		           * console line above */
 	}
 	if (bus_fault) {
 		power_abort("BUS ERR - no slave reply (census)");
@@ -588,6 +595,7 @@ static void stage2_family(const powermap_t *m, int span,
 			cmos++;
 			band = "leakage only - CMOS-class input";
 		}
+		(void)band; /* read only by the console line below */
 		printf("  PIN %2d : %d.%02d V at ~3 us -> %s\r\n",
 		       pin, mv / 1000, (mv % 1000) / 10, band);
 		if (power_expired()) {
@@ -1143,6 +1151,7 @@ static void s4_release_entry(const libentry_t *e)
  * which step rejected the part. */
 static int s4_exec_step(const libentry_t *e, const step_t *s, int idx)
 {
+	(void)idx; /* read only by the console failure lines below */
 	switch (s->op) {
 	case OP_SET:
 		for (int pin = 1; pin <= 16; pin++) {
@@ -1365,11 +1374,11 @@ static void stage4_identify(const powermap_t *m, int span,
                             const uint8_t *pin_class)
 {
 	printf("[SCAN] Stage 4: functional identification\r\n");
-#ifdef OLED_BUILD
+#ifndef DEBUG
 	ui_note("STAGE 4: FUNCTIONAL ID");
 	ui_progress(20, 20);
 #endif
-#ifdef OLED_BUILD
+#ifndef DEBUG
 	ui_name[0] = 0;
 #endif
 	s4_span = span;
@@ -1415,7 +1424,7 @@ static void stage4_identify(const powermap_t *m, int span,
 			}
 			char name[128];
 			s4_compose_name(e, name, sizeof(name));
-#ifdef OLED_BUILD
+#ifndef DEBUG
 			if (e->kind == EK_INV) {
 				/* The console's full union name is 66
 				 * chars — it cannot fit the result
@@ -1453,7 +1462,7 @@ static void stage4_identify(const powermap_t *m, int span,
 		printf("[SCAN] Stage 4: no match - fingerprint stands.\r\n");
 }
 
-#ifdef OLED_BUILD
+#ifndef DEBUG
 /* Per-contact letters for the OLED result screen's pin map, in
  * socket-contact order (index 1..16): V/G from the applied map,
  * I/O from the Stage-3 classes (recorded per DUT pin, converted
@@ -1470,22 +1479,6 @@ static void ui_letters(const powermap_t *m, int span,
 		letters[c] = pin_class[pin] == PINCLS_INPUT  ? 'I' :
 		             pin_class[pin] == PINCLS_OUTPUT ? 'O' : 'X';
 	}
-}
-
-/* Short map label for the result screen's info line. Only the
- * Standard maps can be powered by the fitted gates, so only
- * they reach the powered result screen; the odd maps get their
- * compact family names anyway. */
-static const char *ui_map_short(const powermap_t *m, char *buf,
-                                unsigned n)
-{
-	if (!strncmp(m->name, "Standard", 8)) {
-		snprintf(buf, n, "STD DIP-%d", m->span);
-		return buf;
-	}
-	if (strstr(m->name, "73")) return "74X73/77";
-	if (strstr(m->name, "90")) return "74X90/92/93";
-	return "74X76";
 }
 #endif
 
@@ -1507,7 +1500,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 	}
 
 	printf("[SCAN] Stage 2: applying power (GND first, then VCC)\r\n");
-#ifdef OLED_BUILD
+#ifndef DEBUG
 	ui_note("STAGE 2: POWER ON");
 	ui_progress(18, 20);
 #endif
@@ -1518,7 +1511,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 		uint8_t pin_class[17] = { 0 };
 		int n_in = 0, n_out = 0;
 		printf("[SCAN] Stage 3: pin classification (fight probe)\r\n");
-#ifdef OLED_BUILD
+#ifndef DEBUG
 		ui_note("STAGE 3: PIN CLASS");
 		ui_progress(19, 20);
 #endif
@@ -1553,17 +1546,21 @@ static void run_powered_stages(const powermap_t *m, int span)
 				if (pwr_active) {
 					printf("[SCAN] Result: %d inputs, %d outputs, power map \"%s\".\r\n",
 					       n_in, n_out, m->name);
-#ifdef OLED_BUILD
+#ifndef DEBUG
 					{
 						char letters[17];
-						char map_short[16];
 						ui_letters(m, span, pin_class, letters);
+						/* The result header wants the
+						 * power pins as DUT pins (the
+						 * map stores contacts) and the
+						 * family in words for the
+						 * fingerprint line. */
 						ui_result(ui_name[0] ? ui_name : NULL,
-						          fam_class == FAM_LS ? "LS" :
+						          fam_class == FAM_LS ? "TTL-TYPE" :
 						          fam_class == FAM_CMOS ? "CMOS" :
-						          fam_class == FAM_MIXED ? "MIXED" : "INDET",
-						          ui_map_short(m, map_short,
-						                       sizeof(map_short)),
+						          fam_class == FAM_MIXED ? "MIXED" : "UNKNOWN",
+						          contact_to_pin(m->vcc, span),
+						          contact_to_pin(m->gnd, span),
 						          letters, n_in, n_out);
 					}
 #endif
@@ -1665,11 +1662,12 @@ static void analyze_and_report(void)
 				any = 1;
 			}
 		}
+		(void)any; /* read only by the console lines above/below */
 		printf(any ? "\r\n" : "none\r\n");
 	}
 
 	printf("[SCAN] Stage 1: power map match\r\n");
-#ifdef OLED_BUILD
+#ifndef DEBUG
 	ui_note("STAGE 1: MAP MATCH");
 	ui_progress(17, 20);
 #endif
@@ -1728,20 +1726,21 @@ static void analyze_and_report(void)
 			           gnd_cnt[c], vcc_cnt[c], populated[c] ? "yes" : "no");
 		}
 		printf("[SCAN] Result: NO MATCH (no power applied).\r\n");
-#ifdef OLED_BUILD
-		ui_result(NULL, "INDET", "NONE", NULL, 0, 0);
+#ifndef DEBUG
+		ui_result(NULL, NULL, -1, -1, NULL, 0, 0);
 #endif
 	}
 }
 
 static void do_scan(const char *trigger)
 {
-#ifdef OLED_BUILD
+	(void)trigger; /* read only by the console line below */
+#ifndef DEBUG
 	ui_scan_start();
 #endif
 	printf("\r\n[SCAN] %s - starting identification.\r\n", trigger);
 	printf("[SCAN] Stage 0: unpowered census\r\n");
-#ifdef OLED_BUILD
+#ifndef DEBUG
 	ui_note("STAGE 0: CENSUS");
 #endif
 	run_scan_matrix();
@@ -1765,7 +1764,7 @@ int main(void)
 
 	bus_init();
 	Delay_Ms(50);
-#ifdef OLED_BUILD
+#ifndef DEBUG
 	oled_init();
 	ui_splash();
 #endif
@@ -1782,8 +1781,10 @@ int main(void)
 		frame_t p;
 		if (bus_cmd(CMD_POLL, NULL, 0, &p) && p.len >= 1) {
 			int pressed = p.payload[0] & 1;
+			(void)pressed; /* read only by the console lines below */
 			if (p.len >= 2) {
 				uint8_t st = p.payload[1];
+				(void)st; /* read only by the console line below */
 				printf("[BOOT] Slave via POLL: %s, %s%s.\r\n",
 				       (st & POLL_STATUS_HIZ) ? "channels safe" : "channels NOT all Hi-Z",
 				       pressed ? "button PRESSED" : "button released",
