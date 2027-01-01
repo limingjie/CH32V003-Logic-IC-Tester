@@ -282,12 +282,12 @@ now runs through the powered stages:
   Release test (INPUT pins only): LOW 10 us, sample ~3 us, threshold 0.50 V.
   PIN  1 : 0.04 V at ~3 us -> leakage only - CMOS-class input
   ...
-  Family: CMOS class - 74HC / CD4000 (release test cannot split them).
+  Family: CMOS class - 74HC/CD4000 (cannot split).
 [SCAN] Stage 4: functional identification
-  Candidate: quad 2-input NAND Schmitt (132 layout) - running vectors...
-  Identified: 74HC-class 132 (quad 2-input NAND Schmitt (132 layout)).
+  Candidate: NAND Schmitt...
+  Identified: 74HC-class 132 (NAND Schmitt).
 [SCAN] Result: 8 inputs, 4 outputs, power map "Standard DIP-14".
-  Power off: VCC contact 16 OFF (confirmed), GND contact 7 OFF.
+  Power off: VCC 16 OFF (confirmed), GND 7 OFF.
 [SCAN] POC ends at Stage 4 (no OLED; 3 of 9 gates fitted).
 ```
 
@@ -306,16 +306,13 @@ An empty socket reports "No chip detected".
 ### Expected results on the reference parts
 
 - **74HC132** (genuine): Stage 4 pattern matches the 132-layout
-  NAND entry → `Identified: 74HC-class 132 (quad 2-input
-  NAND Schmitt (132 layout)).`
+  NAND entry → `Identified: 74HC-class 132 (NAND Schmitt).`
 - **CD4017**: its pin pattern (3 inputs / 11 outputs) matches no
   library entry → "functional ID is not available for this pin
   pattern in this build"; the Stage 0–3 fingerprint stands.
 - **The fake "74LS191"**: Stages 0–3 fingerprint it as a CMOS
   counter on the 191/192/193 pattern; Stage 4 is expected to
-  name it — most likely `Identified: 74HC-class 193 (CMOS
-  family; drive signature does not confirm HC — CD4000 has no
-  such part) (COUNT modulus 16 confirmed).`
+  name it — most likely `Identified: 74HC-class 193 (CMOS; HC not confirmed) (COUNT modulus 16 confirmed).`
 
 ## Detection-logic simulation
 

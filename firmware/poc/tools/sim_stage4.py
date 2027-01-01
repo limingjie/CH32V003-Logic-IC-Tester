@@ -554,20 +554,20 @@ LABELS = {e[1]: e for e in LIB}
 def compose_name(entry, fam):
     kind, base = entry[0], entry[1]
     label = {
-        "00": "quad 2-input NAND (7400 layout)",
-        "08": "quad 2-input AND (7400 layout)",
-        "32": "quad 2-input OR (7400 layout)",
-        "86": "quad 2-input XOR (7400 layout)",
-        "132": "quad 2-input NAND Schmitt (132 layout)",
-        "02": "quad 2-input NOR (02 layout)",
-        "125": "quad tri-state buffer, OE active LOW",
-        "126": "quad tri-state buffer, OE active HIGH",
+        "00": "NAND",
+        "08": "AND",
+        "32": "OR",
+        "86": "XOR",
+        "132": "NAND Schmitt",
+        "02": "NOR",
+        "125": "tri-state buffer, OE low",
+        "126": "tri-state buffer, OE high",
     }.get(base, base)
     if kind == "COUNTER":
         if fam == "LS":
             return f"74LS{base}"
         if fam == "CMOS":
-            return f"74HC-class {base} (CMOS family; drive signature does not confirm HC — CD4000 has no such part)"
+            return f"74HC-class {base} (CMOS; HC not confirmed)"
         return f"74-series {base} (family signature indeterminate)"
     if kind == "INV":
         if fam == "LS":
@@ -616,18 +616,18 @@ MODELS = [
 ]
 
 EXPECTED_NAMES_CMOS = {
-    "193": "74HC-class 193 (CMOS family; drive signature does not confirm HC — CD4000 has no such part)",
-    "192": "74HC-class 192 (CMOS family; drive signature does not confirm HC — CD4000 has no such part)",
-    "191": "74HC-class 191 (CMOS family; drive signature does not confirm HC — CD4000 has no such part)",
-    "00": "74HC-class 00 (quad 2-input NAND (7400 layout))",
-    "08": "74HC-class 08 (quad 2-input AND (7400 layout))",
-    "32": "74HC-class 32 (quad 2-input OR (7400 layout))",
-    "86": "74HC-class 86 (quad 2-input XOR (7400 layout))",
-    "132": "74HC-class 132 (quad 2-input NAND Schmitt (132 layout))",
-    "02": "74HC-class 02 (quad 2-input NOR (02 layout))",
+    "193": "74HC-class 193 (CMOS; HC not confirmed)",
+    "192": "74HC-class 192 (CMOS; HC not confirmed)",
+    "191": "74HC-class 191 (CMOS; HC not confirmed)",
+    "00": "74HC-class 00 (NAND)",
+    "08": "74HC-class 08 (AND)",
+    "32": "74HC-class 32 (OR)",
+    "86": "74HC-class 86 (XOR)",
+    "132": "74HC-class 132 (NAND Schmitt)",
+    "02": "74HC-class 02 (NOR)",
     "04": "hex inverter, CMOS (74HC04 / 74HC14 / CD40106)",
-    "125": "74HC-class 125 (quad tri-state buffer, OE active LOW)",
-    "126": "74HC-class 126 (quad tri-state buffer, OE active HIGH)",
+    "125": "74HC-class 125 (tri-state buffer, OE low)",
+    "126": "74HC-class 126 (tri-state buffer, OE high)",
 }
 EXPECTED_MODULUS = {"193": 16, "192": 10, "191": 16}
 
