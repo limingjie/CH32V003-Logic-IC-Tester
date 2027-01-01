@@ -6,13 +6,10 @@
  * a power-map match against the built-in table), and — since the
  * powered POC extension — Stages 2 + 3 on the three fitted MOSFET
  * channels (VCC contact 16 on the slave, GND contacts 7/8 here):
- * the §7 fight-probe classification, a loaded fight on the
- * outputs (raw voltages only: the ADC sits on the MCU side of
- * the 330 ohm, so the reading is never classified — see
- * stage3_drive), then the §7 family-signature release test on
- * the pins classified INPUT (so outputs cannot
- * vote on the family), powered only after a match the fitted
- * gates can serve. Stage 4 (functional identification against a
+ * the §7 fight-probe classification, then the §7
+ * family-signature release test on the pins classified INPUT (so
+ * outputs cannot vote on the family), powered only after a match
+ * the fitted gates can serve. Stage 4 (functional identification against a
  * small data-driven library: the 74191/192/193 counter cluster
  * and the common DIP-14 gates) runs last, in the same powered
  * session. See the powered-stages section below for the safety
@@ -386,9 +383,12 @@ static void power_abort(const char *tag)
 	}
 	if (pwr_map) gate_gnd_set(pwr_map->gnd, 0);
 	pwr_active = 0;
-	printf("[SCAN] %s - power removed under fault rules (VCC %s, GND held, then released).\r\n",
+	/* Fault-rule removal sequence (see the comment above):
+	 * VCC off first — retried for up to 1 s — with GND held
+	 * on, then GND released last. */
+	printf("[SCAN] %s - power removed under fault rules (VCC %s).\r\n",
 	       tag, confirmed ? "off, confirmed"
-	                      : "unconfirmed - the slave watchdog drops it within 500 ms");
+	                      : "unconfirmed - slave watchdog drops it in 500 ms");
 }
 
 /* Normal removal: VCC off first (confirmed), then GND (§6). */
@@ -423,10 +423,10 @@ static int power_on(const powermap_t *m)
 	printf("  GND contact %d ON (%s).\r\n", m->gnd,
 	       m->gnd == 8 ? "master PD0" : "master PC3");
 	if (!gates_set_vcc(1)) {
-		power_abort("BUS ERR - VCC gate state unconfirmed during power-on");
+		power_abort("BUS ERR - VCC gate unconfirmed at power-on");
 		return 0;
 	}
-	printf("  VCC contact 16 ON (slave PC0) - confirmed fresh via POLL.\r\n");
+	printf("  VCC contact 16 ON (slave PC0) - confirmed via POLL.\r\n");
 	return 1;
 }
 
@@ -474,17 +474,14 @@ static int release_test_mv(int contact)
 #define PINCLS_OUTPUT 2
 #define PINCLS_NC     3
 
-/* Stage-3 by-products consumed by the family verdict and by
- * Stage 4's name composition. out_high[pin] records which rail a
- * classified OUTPUT was holding (1 = HIGH, 0 = LOW) so the loaded
- * fight knows which way to push. There is deliberately no
- * output-drive classification: while a channel DRIVES against a
- * DUT output, the channel's ADC reads the MCU side of the 330 ohm,
- * not the DUT pin (see stage3_drive), so the loaded voltages are
- * recorded raw and never turned into a family verdict. fam_class
- * is the release-test family, reset at the top of
- * run_powered_stages(). */
-static uint8_t out_high[17];
+/* fam_class is the release-test family verdict, consumed by
+ * Stage 4's name composition and reset at the top of
+ * run_powered_stages(). There is deliberately no output-drive
+ * measurement anywhere in this build: while a channel DRIVES
+ * against a DUT output, the channel's ADC reads the MCU side of
+ * the 330 ohm, not the DUT pin, so a loaded reading can never
+ * classify the DUT's drive strength (see the note at the
+ * Stage-3 call site in run_powered_stages()). */
 
 #define FAM_NONE  0
 #define FAM_LS    1
@@ -512,11 +509,11 @@ static void stage2_census(const powermap_t *m, int span)
 	       vcc_mv / 1000, (vcc_mv % 1000) / 10,
 	       gnd_mv / 1000, (gnd_mv % 1000) / 10);
 	if (bus_fault) {
-		power_abort("BUS ERR - slave stopped answering at the rail check");
+		power_abort("BUS ERR - no slave reply (rail check)");
 		return;
 	}
 	if (vcc_mv < 4000 || gnd_mv > 500) {
-		power_abort("RAIL FAULT - delivered rail out of bounds (short or open gate)");
+		power_abort("RAIL FAULT - rail out of bounds (short or open gate)");
 		return;
 	}
 
@@ -530,7 +527,7 @@ static void stage2_census(const powermap_t *m, int span)
 		       mv / 1000, (mv % 1000) / 10);
 	}
 	if (bus_fault) {
-		power_abort("BUS ERR - slave stopped answering during the powered census");
+		power_abort("BUS ERR - no slave reply (census)");
 		return;
 	}
 }
@@ -550,7 +547,10 @@ static void stage2_census(const powermap_t *m, int span)
 static void stage2_family(const powermap_t *m, int span,
                           const uint8_t *pin_class)
 {
-	printf("  Release test (family signature, INPUT pins only): drive LOW 10 us, sample at ~3 us, threshold 0.50 V.\r\n");
+	/* Family signature: drive each INPUT pin LOW for 10 us,
+	 * release it, and sample the node at ~3 us; the verdict
+	 * threshold is 0.50 V (see RELEASE_LS_MV). */
+	printf("  Release test (INPUT pins): LOW 10 us, sample ~3 us, thr 0.50 V.\r\n");
 	int ls = 0, cmos = 0;
 	for (int pin = 1; pin <= span && pwr_active; pin++) {
 		int c = pin_to_contact(pin, span);
@@ -558,13 +558,13 @@ static void stage2_family(const powermap_t *m, int span,
 		if (pin_class[pin] != PINCLS_INPUT) continue;
 		int mv = release_test_mv(c);
 		if (mv < 0 || bus_fault) {
-			power_abort("BUS ERR - slave stopped answering during the release test");
+			power_abort("BUS ERR - no slave reply (release test)");
 			return;
 		}
 		const char *band;
 		if (mv >= RELEASE_LS_MV && mv <= RELEASE_LS_MAX_MV) {
 			ls++;
-			band = "sources current - LS-class input";
+			band = "sources current - TTL-type input";
 		} else if (mv > RELEASE_LS_MAX_MV) {
 			band = "driven HIGH - output-like, not an input signature";
 		} else {
@@ -583,21 +583,29 @@ static void stage2_family(const powermap_t *m, int span,
 	if (!pwr_active) return;
 	if (ls && !cmos) {
 		fam_class = FAM_LS;
-		printf("  Family: per-pin input currents consistent with 74LS (inputs source ~0.36 mA class).\r\n");
+		/* The release test proves a current-sourcing
+		 * TTL-type input — standard TTL, ALS, S and F
+		 * parts source input current too, so they would
+		 * read the same. "74LS" is the probable read
+		 * (it is what the part is marked and what is
+		 * commonly stocked), not a proof of the exact
+		 * TTL subfamily. */
+		printf("  Family: TTL-type inputs (~0.36 mA class) - probably 74LS.\r\n");
 	} else if (cmos && !ls) {
 		fam_class = FAM_CMOS;
-		/* The release test cannot split HC from CD4000, and
-		 * neither can the Stage-3 loaded fight: while a
-		 * channel drives, its ADC reads the MCU side of the
-		 * 330 ohm, not the DUT pin (see stage3_drive). The
-		 * CMOS verdict is therefore reported plain. */
-		printf("  Family: per-pin input currents consistent with CMOS - 74HC / CD4000 (inputs leak <= 1 uA class; the release test does not split HC from CD4000).\r\n");
+		/* CMOS inputs leak <= 1 uA class, so a released
+		 * node stays near 0 V. The release test cannot
+		 * split HC from CD4000, and no other measurement
+		 * in this build can either (a loaded drive reads
+		 * the MCU side of the 330 ohm, not the DUT pin),
+		 * so the CMOS verdict is reported plain. */
+		printf("  Family: CMOS class - 74HC / CD4000 (release test cannot split them).\r\n");
 	} else if (ls && cmos) {
 		fam_class = FAM_MIXED;
-		printf("  Family: indeterminate - mixed input signatures (%d LS-class, %d CMOS-class pins).\r\n", ls, cmos);
+		printf("  Family: indeterminate - mixed signatures (%d TTL-type, %d CMOS pins).\r\n", ls, cmos);
 	} else {
 		fam_class = FAM_NONE;
-		printf("  Family: indeterminate - no input signature measured.\r\n");
+		printf("  Family: indeterminate - no input signature.\r\n");
 	}
 }
 
@@ -645,30 +653,28 @@ static void stage3_classify(const powermap_t *m, int span,
 		 * against the pull-down is driving HIGH. */
 		int v0 = fight_probe_mv(c, 0);
 		if (bus_fault) {
-			power_abort("BUS ERR - slave stopped answering during classification");
+			power_abort("BUS ERR - no slave reply (classification)");
 			return;
 		}
 		if (v0 > FIGHT_HIGH_MV) {
 			(*n_out)++;
 			pin_class[pin] = PINCLS_OUTPUT;
-			out_high[pin] = 1;
-			printf("  PIN %2d : OUTPUT    holds HIGH (%d.%02d V) against pull-down\r\n",
-			       pin, v0 / 1000, (v0 % 1000) / 10);
+			printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) against pull-%s\r\n",
+			       pin, "HIGH", v0 / 1000, (v0 % 1000) / 10, "down");
 			continue;
 		}
 		/* Probe toward 1: a pin holding the node BELOW 0.8 V
 		 * against the pull-up is driving LOW. */
 		int v1 = fight_probe_mv(c, 1);
 		if (bus_fault) {
-			power_abort("BUS ERR - slave stopped answering during classification");
+			power_abort("BUS ERR - no slave reply (classification)");
 			return;
 		}
 		if (v1 < FIGHT_LOW_MV) {
 			(*n_out)++;
 			pin_class[pin] = PINCLS_OUTPUT;
-			out_high[pin] = 0;
-			printf("  PIN %2d : OUTPUT    holds LOW (%d.%02d V) against pull-up\r\n",
-			       pin, v1 / 1000, (v1 % 1000) / 10);
+			printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) against pull-%s\r\n",
+			       pin, "LOW", v1 / 1000, (v1 % 1000) / 10, "up");
 			continue;
 		}
 		/* No drive-back on either probe: the pin follows the
@@ -692,64 +698,6 @@ static void stage3_classify(const powermap_t *m, int span,
 			power_off();
 			return;
 		}
-	}
-}
-
-/*
- * Loaded fight on every pin classified OUTPUT (Stage 3 addition):
- * the channel drives the node the OTHER way through its 330 ohm
- * (a HIGH output is driven LOW and vice versa), settles ~200 us,
- * reads the node, and prints the raw loaded voltage. The fight
- * current is bounded by the 330 ohm at <= 15.2 mA — the
- * Phase-0-proven bound — and each drive lasts ~200 us.
- *
- * The reading is NOT classified, deliberately (Claude, Stage 4
- * review). The channel's ADC sits on the MCU side of the 330 ohm.
- * In the input/pull modes the resistor carries ~uA, so the two
- * sides of it sit within a millivolt of each other and the ADC
- * does read the DUT pin — which is why the fight-probe
- * classification above works. In drive mode ~13 mA flows and
- * ~4.3 V drops across the resistor, so the two sides are
- * different nodes and the ADC reads the MCU's OWN output node
- * (about 0.1–0.3 V when driving LOW, about 4.6–4.9 V when
- * driving HIGH), nearly independent of what the DUT output is
- * doing on the far side. An earlier version of this code banded
- * that reading into "strong (HC-class)" / "weak (CD4000-class)";
- * in fact both families land in the same band each way, so every
- * part read "weak". The genuine HC-vs-CD4000 difference on the
- * MCU side is only ~0.1 V and rests on the GPIO's unspecified
- * output resistance, so it is not used. The raw values are
- * printed for the record only.
- */
-static void stage3_drive(int span, const uint8_t *pin_class)
-{
-	int measured = 0;
-	for (int pin = 1; pin <= span && pwr_active; pin++) {
-		if (pin_class[pin] != PINCLS_OUTPUT) continue;
-		int c = pin_to_contact(pin, span);
-		set_contact(c, out_high[pin] ? CHMODE_DRIVE0 : CHMODE_DRIVE1);
-		Delay_Us(FIGHT_SETTLE_US);
-		int mv = read_mv(c);
-		set_contact(c, CHMODE_HIZ);
-		if (bus_fault) {
-			power_abort("BUS ERR - slave stopped answering during the drive measurement");
-			return;
-		}
-		measured++;
-		printf("  PIN %2d : loaded drive, MCU-side node reads %d.%02d V (raw, not classified)\r\n",
-		       pin, mv / 1000, (mv % 1000) / 10);
-		if (power_expired()) {
-			printf("  Power time limit (%d s) reached - removing power.\r\n",
-			       PWR_LIMIT_MS / 1000);
-			power_off();
-			return;
-		}
-	}
-	if (!pwr_active) return;
-	if (!measured) {
-		printf("  Output drive: not measured - no pins classified OUTPUT.\r\n");
-	} else {
-		printf("  Output drive: not classified - while driving, the ADC reads the MCU side of the 330 ohm, not the DUT pin; raw values only.\r\n");
 	}
 }
 
@@ -1273,9 +1221,11 @@ static int s4_pattern_match(const libentry_t *e)
 /* Compose the honest name: family from Stage 3, the twin caveats
  * where static vectors cannot split a pair, and class wording
  * (never a bare 74-number) when the family evidence does not
- * support one. The loaded-fight voltages play no part here: they
- * are not a classification (see stage3_drive), so a CMOS match is
- * always class-hedged, never a bare 74HC number. */
+ * support one. No drive measurement plays a part here: while a
+ * channel drives, its ADC reads the MCU side of the 330 ohm, not
+ * the DUT pin, so nothing in this build can confirm HC over
+ * CD4000 — a CMOS match is always class-hedged, never a bare
+ * 74HC number. */
 static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
 {
 	switch (e->kind) {
@@ -1290,9 +1240,10 @@ static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
 	case EK_INV:
 		/* 04 / 14 / 40106 share this layout and one truth table,
 		 * and nothing available to this build separates them:
-		 * the release test sees only "CMOS", and the loaded
-		 * fight cannot classify drive (see stage3_drive). The
-		 * full union is listed. */
+		 * the release test sees only "CMOS", and no drive
+		 * measurement can classify (the ADC reads the MCU
+		 * side of the 330 ohm while driving). The full
+		 * union is listed. */
 		if (fam_class == FAM_LS)
 			snprintf(buf, n, "74LS04 / 74LS14 (Schmitt split not available)");
 		else if (fam_class == FAM_CMOS)
@@ -1333,7 +1284,7 @@ static void stage4_identify(const powermap_t *m, int span,
 		printf("  Candidate: %s - running vectors...\r\n", e->label);
 		int r = s4_run_entry(e);
 		if (bus_fault) {
-			power_abort("BUS ERR - slave stopped answering during Stage 4");
+			power_abort("BUS ERR - no slave reply (Stage 4)");
 			return;
 		}
 		if (!pwr_active) return; /* power-limit path already acted */
@@ -1346,7 +1297,7 @@ static void stage4_identify(const powermap_t *m, int span,
 			 * an unconfirmed rail could be a phantom verdict.
 			 * No name is printed on the abort path. */
 			if (!gates_confirm_vcc(1)) {
-				power_abort("BUS ERR - VCC lost during Stage 4 (slave watchdog); identification discarded");
+				power_abort("BUS ERR - VCC lost in Stage 4; identification discarded");
 				return;
 			}
 			char name[128];
@@ -1363,9 +1314,9 @@ static void stage4_identify(const powermap_t *m, int span,
 	}
 	if (!pwr_active) return;
 	if (!eligible)
-		printf("[SCAN] Stage 4: functional ID is not available for this pin pattern in this build.\r\n");
+		printf("[SCAN] Stage 4: no library entry matches this pin pattern.\r\n");
 	else if (!identified)
-		printf("[SCAN] Stage 4: functional ID found no match - the Stage 0-3 fingerprint above stands as the result.\r\n");
+		printf("[SCAN] Stage 4: no match - the Stage 0-3 fingerprint stands.\r\n");
 }
 
 static void run_powered_stages(const powermap_t *m, int span)
@@ -1376,9 +1327,12 @@ static void run_powered_stages(const powermap_t *m, int span)
 	 * the Stage-1 match requirement, is the whole list of ways
 	 * in. There is no other caller of power_on(). */
 	if (m->vcc != 16 || (m->gnd != 7 && m->gnd != 8)) {
-		printf("[SCAN] Stage 2: SKIPPED - map \"%s\" needs VCC on contact %d, GND on contact %d; this POC fits gates only for VCC contact 16 and GND contacts 7/8.\r\n",
+		/* The values above are the Stage-1 result; the fitted
+		 * gates reach only VCC contact 16 and GND contacts
+		 * 7/8, which is all the console line needs to add. */
+		printf("[SCAN] Stage 2: SKIPPED - map \"%s\" needs VCC on contact %d, GND on contact %d (fitted gates: VCC 16, GND 7/8).\r\n",
 		       m->name, m->vcc, m->gnd);
-		printf("[SCAN] No power applied. (The full Lite-16 fits all nine MOSFETs.)\r\n");
+		printf("[SCAN] No power applied. (Full Lite-16: all nine MOSFETs.)\r\n");
 		return;
 	}
 
@@ -1389,14 +1343,14 @@ static void run_powered_stages(const powermap_t *m, int span)
 	if (pwr_active) {
 		uint8_t pin_class[17] = { 0 };
 		int n_in = 0, n_out = 0;
-		printf("[SCAN] Stage 3: pin classification (fight probe, powered)\r\n");
+		printf("[SCAN] Stage 3: pin classification (fight probe)\r\n");
 		stage3_classify(m, span, &n_in, &n_out, pin_class);
-		if (pwr_active) {
-			/* Loaded fight next, while the classification
-			 * is fresh: it loads only known outputs and
-			 * records their raw MCU-side voltages. */
-			stage3_drive(span, pin_class);
-		}
+		/* No loaded-drive measurement here: it was removed.
+		 * While a channel drives against a DUT output, the
+		 * channel ADC reads the MCU side of the 330 ohm, not
+		 * the DUT pin, so the values never classified
+		 * anything — and removing the step reclaims ~580 B
+		 * of flash (Claude, Stage 4 review + 16K fit pass). */
 		if (pwr_active) {
 			/* Stage 2's family verdict comes after Stage 3 by
 			 * design: the release test runs only on the pins
@@ -1412,7 +1366,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 			 * storm can do it) would otherwise let us report
 			 * classifications measured on an unpowered chip. */
 			if (!gates_confirm_vcc(1)) {
-				power_abort("BUS ERR - VCC lost while powered (slave watchdog); results discarded");
+				power_abort("BUS ERR - VCC lost while powered; results discarded");
 			} else {
 				/* Stage 4 in the same powered session, gated
 				 * by the re-confirmed rail like everything
@@ -1426,7 +1380,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 			}
 		}
 	}
-	printf("[SCAN] POC stops here: the funnel ends at Stage 4 in this build (no OLED; three of nine power gates fitted).\r\n");
+	printf("[SCAN] POC ends at Stage 4 (3 of 9 gates fitted).\r\n");
 }
 
 /*
@@ -1458,7 +1412,7 @@ static void analyze_and_report(void)
 	}
 
 	if (bus_fault) {
-		printf("[SCAN] BUS ERR - slave stopped responding; scan aborted.\r\n");
+		printf("[SCAN] BUS ERR - slave not responding; scan aborted.\r\n");
 		return;
 	}
 	if (pop_count == 0) {
@@ -1496,17 +1450,17 @@ static void analyze_and_report(void)
 		           ev[i].mv / 1000, (ev[i].mv % 1000) / 10, pr);
 	}
 	if (gnd_node)
-		printf("  Lower-rail common node : pin %d  (%d of %d pins clamp to it)\r\n",
-		           contact_to_pin(gnd_node, span), gnd_cnt[gnd_node], pop_count - 1);
+		printf("  %s-rail common node : pin %d  (%d of %d pins clamp to it)\r\n",
+		           "Lower", contact_to_pin(gnd_node, span), gnd_cnt[gnd_node], pop_count - 1);
 	else
-		printf("  Lower-rail common node : none found  (0 of %d pins clamp to it)\r\n",
-		           pop_count - 1);
+		printf("  %s-rail common node : none found  (0 of %d pins clamp to it)\r\n",
+		           "Lower", pop_count - 1);
 	if (vcc_node)
-		printf("  Upper-rail common node : pin %d  (%d of %d pins clamp to it)\r\n",
-		           contact_to_pin(vcc_node, span), vcc_cnt[vcc_node], pop_count - 1);
+		printf("  %s-rail common node : pin %d  (%d of %d pins clamp to it)\r\n",
+		           "Upper", contact_to_pin(vcc_node, span), vcc_cnt[vcc_node], pop_count - 1);
 	else
-		printf("  Upper-rail common node : none found  (0 of %d pins clamp to it)\r\n",
-		           pop_count - 1);
+		printf("  %s-rail common node : none found  (0 of %d pins clamp to it)\r\n",
+		           "Upper", pop_count - 1);
 	printf("  Populated contacts     : %d (DIP-%d span)\r\n", pop_count, span);
 
 	/* Empty (NC / unoccupied) contacts inside the span, as DUT pins. */
@@ -1530,7 +1484,7 @@ static void analyze_and_report(void)
 	if (vcc_node)
 		printf("  VCC detected on PIN %d\r\n", contact_to_pin(vcc_node, span));
 	else
-		printf("  VCC node: none found (LS parts have no VCC diode - supporting test only)\r\n");
+		printf("  VCC node: none found (no VCC diode - supporting test only)\r\n");
 
 	const powermap_t *hit = NULL;
 	int provisional = 0;
@@ -1562,7 +1516,7 @@ static void analyze_and_report(void)
 
 	if (hit) {
 		if (provisional)
-			printf("  Map = \"%s\" - GND signature match (no VCC-diode signature; the LS-family pattern).\r\n", hit->name);
+			printf("  Map = \"%s\" - GND-only match (TTL-type pattern).\r\n", hit->name);
 		else
 			printf("  Map = \"%s\" - exact match, no conflicts.\r\n", hit->name);
 		/* A qualifying match is the only door into the powered
@@ -1571,13 +1525,13 @@ static void analyze_and_report(void)
 		run_powered_stages(hit, span);
 	} else {
 		/* Approved rule: the full dump appears only on NO MATCH. */
-		printf("  NO MATCH - no known power map has this signature. Full Stage-0 counts:\r\n");
-		printf("    contact : GND clamps / VCC clamps (as return) : populated\r\n");
+		printf("  NO MATCH - unknown power-map signature. Full Stage-0 counts:\r\n");
+		printf("    contact : GND/VCC clamps : populated\r\n");
 		for (int c = 1; c <= 16; c++) {
 			printf("    %7d : %10d / %10d : %s\r\n", c,
 			           gnd_cnt[c], vcc_cnt[c], populated[c] ? "yes" : "no");
 		}
-		printf("[SCAN] Result: NO MATCH. (In the full tester, no power would be applied.)\r\n");
+		printf("[SCAN] Result: NO MATCH. (Full tester: no power applied.)\r\n");
 	}
 }
 
@@ -1609,7 +1563,7 @@ int main(void)
 
 	int boot_power_ok = 1; /* cleared if the slave's VCC gate
 	                        * cannot be confirmed OFF at boot */
-	printf("\r\n[BOOT] Master ready.  CH32V003 @ 48 MHz, POC build (Stages 0-4, three gates fitted).\r\n");
+	printf("\r\n[BOOT] Master ready. CH32V003 @ 48 MHz, POC Stages 0-4 (3 gates).\r\n");
 	printf("[BOOT] Slave check ... ");
 	frame_t f;
 	if (bus_cmd(CMD_PING, NULL, 0, &f) && f.len >= 1 && f.payload[0] == BUS_ACK) {
@@ -1621,21 +1575,21 @@ int main(void)
 			int pressed = p.payload[0] & 1;
 			if (p.len >= 2) {
 				uint8_t st = p.payload[1];
-				printf("[BOOT] Slave status (relayed via POLL): %s, %s%s.\r\n",
+				printf("[BOOT] Slave status via POLL: %s, %s%s.\r\n",
 				       (st & POLL_STATUS_HIZ) ? "channels safe" : "channels NOT all Hi-Z",
 				       pressed ? "button PRESSED" : "button released",
 				       (st & POLL_STATUS_WDTRIP) ? ", watchdog tripped" : "");
 			} else {
-				printf("[BOOT] Slave status (relayed via POLL): %s (no status byte).\r\n",
+				printf("[BOOT] Slave status via POLL: %s (no status byte).\r\n",
 				       pressed ? "button PRESSED" : "button released");
 			}
 		} else {
 			printf("[BOOT] Slave status: POLL not answered.\r\n");
 		}
 	} else {
-		printf("NO RESPONSE (check the PC6 bus wire and slave power).\r\n");
+		printf("NO RESPONSE (check PC6 bus wire and slave power).\r\n");
 	}
-	printf("[BOOT] Power switches fitted: VCC contact 16 (slave PC0), GND contacts 8 (master PD0) / 7 (master PC3). All gates OFF.\r\n");
+	printf("[BOOT] Gates: VCC 16 (slave PC0), GND 8 (PD0), 7 (PC3); all OFF.\r\n");
 	/* Gate sanity at boot, fail closed: note whether the
 	 * slave's VCC gate reports ON, then ALWAYS send ALL_OFF and
 	 * require positive proof — a POLL reply with the VCC bit
@@ -1648,11 +1602,11 @@ int main(void)
 		int was_on = bus_cmd(CMD_POLL, NULL, 0, &g) && g.len >= 2 &&
 		             (g.payload[1] & POLL_STATUS_VCC_ON);
 		if (was_on)
-			printf("[BOOT] WARNING: slave reports VCC gate ON at boot - sending ALL_OFF.\r\n");
+			printf("[BOOT] WARNING: slave VCC gate ON at boot - sending ALL_OFF.\r\n");
 		bus_cmd(CMD_ALL_OFF, NULL, 0, NULL);
 		if (!bus_cmd(CMD_POLL, NULL, 0, &g) || g.len < 2 ||
 		    (g.payload[1] & POLL_STATUS_VCC_ON)) {
-			printf("[BOOT] BUS ERR - VCC gate cannot be confirmed OFF; scans disabled.\r\n");
+			printf("[BOOT] BUS ERR - VCC gate unconfirmed OFF; scans disabled.\r\n");
 			boot_power_ok = 0;
 		}
 	}

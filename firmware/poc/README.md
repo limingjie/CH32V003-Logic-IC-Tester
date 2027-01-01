@@ -19,16 +19,14 @@ and a report the master prints over SWIO.
   Stage-1 match is a map the three fitted gates can serve (VCC
   on contact 16, GND on contact 7 or 8), the tester powers the
   chip through the MOSFETs, runs the §7 fight-probe pin
-  classification (INPUT / OUTPUT / NC-TRI-ST), a **loaded
-  fight** on each output (the raw loaded voltage is printed,
-  but deliberately *not* classified — while a channel drives,
-  its ADC reads the MCU side of the 330 Ω, not the DUT pin;
-  see the output-drive note below), and then the §7
+  classification (INPUT / OUTPUT / NC-TRI-ST), and then the §7
   family-signature release test on the pins classified INPUT
-  only (LS vs CMOS) — outputs are never release-tested, so
+  only (TTL-type vs CMOS) — outputs are never release-tested, so
   their votes cannot pollute the family verdict. The release
   test is the only family evidence in this build: it splits
-  74LS from CMOS, and does not split HC from CD4000. There is
+  TTL-type inputs (probably 74LS — standard TTL, ALS, S and F
+  source input current too) from CMOS, and does not split HC
+  from CD4000. There is
   **no automatic scan**: after the boot
   checks the master idles, and a scan runs only when the button
   is pressed.
@@ -50,7 +48,7 @@ and a report the master prints over SWIO.
   tri-state buffers **74HC125 / 74HC126** (split by enable
   polarity, with an EXPECT_Z check that a disabled output
   really lets go). The result line composes the family from
-  Stage 3 (74LS… for an LS verdict; hedged class wording for
+  Stage 3 (74LS… for a TTL-type verdict; hedged class wording for
   CMOS, which this build cannot split further).
 
   *Tri-state matching rule:* a disabled tri-state output
@@ -70,24 +68,6 @@ and a report the master prints over SWIO.
   current to ≈15 mA. That bound is why the residual is
   accepted rather than engineered away.
 
-**Output-drive measurement (not a signature).** Stage 3 drives
-against each classified output through its 330 Ω and prints
-the raw loaded voltage — and classifies nothing from it. The
-channel ADC sits on the MCU side of the 330 Ω. In the
-input/pull modes the resistor carries ~µA, so both sides of
-it sit at the same voltage and the ADC truly reads the DUT
-pin — that is what makes the fight-probe classification work.
-In drive mode ~13 mA flows, ~4.3 V drops across the resistor,
-and the ADC reads the MCU's own output node instead
-(≈0.1–0.3 V driving LOW, ≈4.6–4.9 V driving HIGH), almost
-regardless of the DUT's output impedance. The residual
-HC-vs-CD4000 difference on the MCU side is only ~0.1 V and
-depends on the GPIO's unspecified output resistance; it is
-noted here as uncalibrated and is used nowhere. (An earlier
-build banded the reading into "strong/weak" classes; both
-families land in the same band each way, so every part read
-"weak". The bands are gone.)
-
 ## What this is / is not
 
 **Is:** Stages 0–4 of the funnel on a breadboard, with the
@@ -103,9 +83,10 @@ politely refused, never powered. Thresholds are the plan's
 figures; the Phase-1 bench pass may calibrate them.
 
 **Honest limits of Stage 4:** static vectors cannot split
-Schmitt from non-Schmitt twins on a shared layout, and the
-loaded fight cannot split HC from CD4000 (see the
-output-drive note) — so a CMOS hex inverter is reported as
+Schmitt from non-Schmitt twins on a shared layout, and no
+measurement in this build can split HC from CD4000 (while a
+channel drives, its ADC reads the MCU side of the 330 Ω, not
+the DUT pin, so a loaded drive reading cannot classify) — so a CMOS hex inverter is reported as
 "hex inverter, CMOS (74HC04 / 74HC14 / CD40106)", the full
 union, never as one bare number. (The 74HC00 and 74HC132 are
 *not* such a pair: their pinouts differ, so the two are split
@@ -266,11 +247,11 @@ A standard-map part (this example is the reference 74HC132)
 now runs through the powered stages:
 
 ```
-[BOOT] Master ready.  CH32V003 @ 48 MHz, POC build (Stages 0-4, three gates fitted).
+[BOOT] Master ready. CH32V003 @ 48 MHz, POC Stages 0-4 (3 gates).
 [BOOT] Slave check ... PING -> ACK
 [BOOT] Slave ready.
-[BOOT] Slave status (relayed via POLL): channels safe, button released.
-[BOOT] Power switches fitted: VCC contact 16 (slave PC0), GND contacts 8 (master PD0) / 7 (master PC3). All gates OFF.
+[BOOT] Slave status via POLL: channels safe, button released.
+[BOOT] Gates fitted: VCC 16 (slave PC0), GND 8 (PD0) / 7 (PC3). All OFF.
 [SCAN] Ready - press the button to start a scan.
 
 [SCAN] Button pressed - starting identification.
@@ -287,7 +268,7 @@ now runs through the powered stages:
   Map = "Standard DIP-14" - exact match, no conflicts.
 [SCAN] Stage 2: applying power (GND first, then VCC)
   GND contact 7 ON (master PC3).
-  VCC contact 16 ON (slave PC0) - confirmed fresh via POLL.
+  VCC contact 16 ON (slave PC0) - confirmed via POLL.
   Delivered rail: VCC contact reads 5.01 V, GND contact reads 0.01 V.
   Pin voltages (powered, all channels Hi-Z):
   PIN  1 : 0.02 V
@@ -298,19 +279,16 @@ now runs through the powered stages:
   PIN  7 : GND       power switch Q5 (master PC3)
   PIN 14 : VCC       power switch Q9 (slave PC0)
   ...
-  PIN  3 : loaded drive, MCU-side node reads 0.21 V (raw, not classified)
-  ...
-  Output drive: not classified - while driving, the ADC reads the MCU side of the 330 ohm, not the DUT pin; raw values only.
-  Release test (family signature, INPUT pins only): drive LOW 10 us, sample at ~3 us, threshold 0.50 V.
+  Release test (INPUT pins only): LOW 10 us, sample ~3 us, threshold 0.50 V.
   PIN  1 : 0.04 V at ~3 us -> leakage only - CMOS-class input
   ...
-  Family: per-pin input currents consistent with CMOS - 74HC / CD4000 (inputs leak <= 1 uA class; the release test does not split HC from CD4000).
+  Family: CMOS class - 74HC / CD4000 (release test cannot split them).
 [SCAN] Stage 4: functional identification
   Candidate: quad 2-input NAND Schmitt (132 layout) - running vectors...
   Identified: 74HC-class 132 (quad 2-input NAND Schmitt (132 layout)).
 [SCAN] Result: 8 inputs, 4 outputs, power map "Standard DIP-14".
   Power off: VCC contact 16 OFF (confirmed), GND contact 7 OFF.
-[SCAN] POC stops here: the funnel ends at Stage 4 in this build (no OLED; three of nine power gates fitted).
+[SCAN] POC ends at Stage 4 (no OLED; 3 of 9 gates fitted).
 ```
 
 A matched map the fitted gates **cannot** serve (e.g. a 74HC73)
@@ -318,7 +296,7 @@ is refused, never powered:
 
 ```
 [SCAN] Stage 2: SKIPPED - map "74x73 / 74x77" needs VCC on contact 4, GND on contact 13; this POC fits gates only for VCC contact 16 and GND contacts 7/8.
-[SCAN] No power applied. (The full Lite-16 fits all nine MOSFETs.)
+[SCAN] No power applied. (Full Lite-16: all nine MOSFETs.)
 ```
 
 On a NO MATCH the full per-contact clamp-count table is dumped —
@@ -363,8 +341,8 @@ as exactly its own entry and rejected by all others:
 python3 tools/sim_stage4.py   # all assertions pass
 ```
 
-(The powered stages' analogue behaviour — fight probe, loaded
-fight, release test — is not simulated; those mechanisms are
+(The powered stages' analogue behaviour — fight probe and
+release test — is not simulated; those mechanisms are
 the plan §7 procedures and are bench-verified instead.)
 
 ## Files
@@ -376,7 +354,7 @@ common/pinmap_poc.h  channel tables (SLAVE_BUILD selects the half)
 common/channels.h    channel mode application + ADC/level reads
                      + the §7 release test (chan_release_test)
 master/main.c        scan, analysis, power sequencing, Stages 2/3
-                     (classification, loaded fight, family),
+                     (classification, family),
                      Stage 4 functional ID (engine + library),
                      report via SWIO printf (relays the slave)
 slave/slave.c        pin executor + button + VCC gate (PC0)
