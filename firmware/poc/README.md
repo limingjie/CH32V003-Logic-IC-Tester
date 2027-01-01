@@ -40,10 +40,12 @@ and a report the master prints over SWIO.
   cluster **74191 / 74192 / 74193** (split by pin-14's role —
   clock vs clear — and by count modulus, 10 vs 16, then
   confirmed by async-load readback and reverse counting) and
-  the common DIP-14 gates **74HC00, 08, 32, 86** (one 7400
-  layout, split by truth table), **74HC132** (its *own* layout
-  — gate 2 sits on pins 4/5 → 6 — so it is split from the 00 by
-  pinout), **74HC02** (mirrored NOR layout), the hex inverters
+  the common DIP-14 gates **74HC00, 08, 32, 86, 132** (one
+  shared quad 2-input layout — inputs {1,2,4,5,9,10,12,13},
+  outputs {3,6,8,11}, gate 2 on pins 4/5 → 6 — split by truth
+  table; the 00 and the 132 share layout *and* truth table, so
+  they form one twin entry, like the inverters below),
+  **74HC02** (mirrored NOR layout), the hex inverters
   **74HC04 / 74HC14 / CD40106B** (one layout), and the
   tri-state buffers **74HC125 / 74HC126** (split by enable
   polarity, with an EXPECT_Z check that a disabled output
@@ -89,9 +91,10 @@ channel drives, its ADC reads the MCU side of the 330 Ω, not
 the DUT pin, so a loaded drive reading cannot classify) — so a CMOS hex inverter is reported as
 "hex inverter, CMOS (74HC04 / 74HC14 / CD40106)", the full
 union, never as one bare number. (The 74HC00 and 74HC132 are
-*not* such a pair: their pinouts differ, so the two are split
-by pinout and each function is named — only the family
-prefix is hedged.) A CMOS counter is reported as "74HC-class 19x" —
+exactly such a pair: one shared layout, one truth table, only
+the 132's Schmitt inputs differ — so a quad NAND is reported
+as the twin "74HC-class 00 / 132 (NAND; Schmitt split not
+available)", never as one bare number.) A CMOS counter is reported as "74HC-class 19x" —
 CD4000 has no such part, but the wording stays a class, not
 a proof, because nothing in this build electrically confirms
 HC over CD4000.
@@ -284,8 +287,8 @@ now runs through the powered stages:
   ...
   Family: CMOS class - 74HC/CD4000 (cannot split).
 [SCAN] Stage 4: functional identification
-  Candidate: NAND Schmitt...
-  Identified: 74HC-class 132 (NAND Schmitt).
+  Candidate: NAND (00/132)...
+  Identified: 74HC-class 00 / 132 (NAND; Schmitt split not available).
 [SCAN] Result: 8 inputs, 4 outputs, power map "Standard DIP-14".
   Power off: VCC 16 OFF (confirmed), GND 7 OFF.
 [SCAN] POC ends at Stage 4 (no OLED; 3 of 9 gates fitted).
@@ -305,8 +308,12 @@ An empty socket reports "No chip detected".
 
 ### Expected results on the reference parts
 
-- **74HC132** (genuine): Stage 4 pattern matches the 132-layout
-  NAND entry → `Identified: 74HC-class 132 (NAND Schmitt).`
+- **74HC132** (genuine): Stage 4 pattern matches the shared
+  quad-NAND entry → `Identified: 74HC-class 00 / 132 (NAND;
+  Schmitt split not available).` A genuine 74HC00 lands on the
+  same twin verdict — the two cannot be split by vectors.
+- **74HC32** (genuine): the same shared quad layout with an OR
+  truth table → `Identified: 74HC-class 32 (OR).`
 - **CD4017**: its pin pattern (3 inputs / 11 outputs) matches no
   library entry → "functional ID is not available for this pin
   pattern in this build"; the Stage 0–3 fingerprint stands.

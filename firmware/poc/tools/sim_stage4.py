@@ -23,11 +23,15 @@ breaks the true part, or admits a wrong one, fails here:
     QA=3, QB=2, QC=6, QD=7 (datasheet-verified; see main.c).
   - A non-counter with the counters' exact pin pattern and static
     outputs — every counter entry must reject it.
-  - Gates: 74HC00/08/32/86 (7400 layout), 74HC132 (its OWN
-    layout: gate 2 on pins 4/5 -> 6), 74HC02 (mirrored NOR
-    layout), a hex inverter (74HC04/14/CD40106 layout), and the
-    tri-state buffers 74HC125 (OE̅ active LOW) / 74HC126 (OE
-    active HIGH) with real Z states.
+  - Gates: 74HC00/08/32/86/132 on ONE shared quad 2-input
+    layout (inputs {1,2,4,5,9,10,12,13}, outputs {3,6,8,11};
+    gate 2 = pins 4/5 -> 6 — TI SN74HC32 SCLS200F and siblings).
+    The 00 and the 132 are a single twin entry: same layout,
+    same truth table, Schmitt split unavailable (as for 04/14).
+    Plus 74HC02 (mirrored NOR layout), a hex inverter
+    (74HC04/14/CD40106 layout), and the tri-state buffers
+    74HC125 (OE̅ active LOW) / 74HC126 (OE active HIGH) with
+    real Z states.
 
 Assertions: each model is identified as exactly its own entry
 (and given the correct composed name for the CMOS case — the
@@ -147,11 +151,11 @@ STEPS_191 = [
     SET(CTR_IN, CTR_REST),
 ]
 
-QG_IN = mask(1, 2, 5, 6, 9, 10, 12, 13)
-QG_OUT = mask(3, 4, 8, 11)
-QG_R1 = mask(6, 9, 12, 13)
-QG_R2 = mask(2, 5, 9, 10)
-QG_R3 = mask(1, 5, 6, 13)
+QG_IN = mask(1, 2, 4, 5, 9, 10, 12, 13)
+QG_OUT = mask(3, 6, 8, 11)
+QG_R1 = mask(5, 9, 12, 13)
+QG_R2 = mask(2, 4, 9, 10)
+QG_R3 = mask(1, 4, 5, 13)
 QG_R4 = mask(1, 2, 10, 12)
 
 
@@ -164,18 +168,15 @@ def quad(exp1, exp2, exp3, exp4):
     ]
 
 
-STEPS_NAND00 = quad(mask(3, 4, 8), mask(3, 4, 11), mask(3, 8, 11), mask(4, 8, 11))
-STEPS_AND08 = quad(mask(11), mask(8), mask(4), mask(3))
-STEPS_OR32 = quad(mask(4, 8, 11), mask(3, 4, 8), mask(3, 4, 11), mask(3, 8, 11))
-STEPS_XOR86 = quad(mask(4, 8), mask(3, 4), mask(3, 11), mask(8, 11))
+STEPS_AND08 = quad(mask(11), mask(8), mask(6), mask(3))
+STEPS_OR32 = quad(mask(6, 8, 11), mask(3, 6, 8), mask(3, 6, 11), mask(3, 8, 11))
+STEPS_XOR86 = quad(mask(6, 8), mask(3, 6), mask(3, 11), mask(8, 11))
 
-N132_IN = mask(1, 2, 4, 5, 9, 10, 12, 13)
-N132_OUT = mask(3, 6, 8, 11)
-STEPS_NAND132 = [
-    SET(N132_IN, mask(5, 9, 12, 13)),  EXP(N132_OUT, mask(3, 6, 8)),
-    SET(N132_IN, mask(2, 4, 9, 10)),   EXP(N132_OUT, mask(3, 6, 11)),
-    SET(N132_IN, mask(1, 4, 5, 13)),   EXP(N132_OUT, mask(3, 8, 11)),
-    SET(N132_IN, mask(1, 2, 10, 12)),  EXP(N132_OUT, mask(6, 8, 11)),
+STEPS_NAND = [
+    SET(QG_IN, mask(5, 9, 12, 13)),  EXP(QG_OUT, mask(3, 6, 8)),
+    SET(QG_IN, mask(2, 4, 9, 10)),   EXP(QG_OUT, mask(3, 6, 11)),
+    SET(QG_IN, mask(1, 4, 5, 13)),   EXP(QG_OUT, mask(3, 8, 11)),
+    SET(QG_IN, mask(1, 2, 10, 12)),  EXP(QG_OUT, mask(6, 8, 11)),
 ]
 
 N02_IN = mask(2, 3, 5, 6, 8, 9, 11, 12)
@@ -222,11 +223,10 @@ LIB = [
     ("COUNTER", "193", 16, CTR_IN, CTR_OUT, (3, 2, 6, 7), False, STEPS_193),
     ("COUNTER", "192", 16, CTR_IN, CTR_OUT, (3, 2, 6, 7), False, STEPS_192),
     ("COUNTER", "191", 16, CTR_IN, CTR_OUT, (3, 2, 6, 7), False, STEPS_191),
-    ("NAND00",  "00",  14, QG_IN,   QG_OUT,   None, False, STEPS_NAND00),
+    ("NAND_TWIN", "00", 14, QG_IN,   QG_OUT,   None, False, STEPS_NAND),
     ("AND08",   "08",  14, QG_IN,   QG_OUT,   None, False, STEPS_AND08),
     ("OR32",    "32",  14, QG_IN,   QG_OUT,   None, False, STEPS_OR32),
     ("XOR86",   "86",  14, QG_IN,   QG_OUT,   None, False, STEPS_XOR86),
-    ("NAND132", "132", 14, N132_IN, N132_OUT, None, False, STEPS_NAND132),
     ("NOR02",   "02",  14, N02_IN,  N02_OUT,  None, False, STEPS_NOR02),
     ("INV",     "04",  14, INV_IN,  INV_OUT,  None, False, STEPS_INV),
     ("BUF125",  "125", 14, BUF_IN,  BUF_OUT,  None, True,  STEPS_BUF125),
@@ -558,7 +558,6 @@ def compose_name(entry, fam):
         "08": "AND",
         "32": "OR",
         "86": "XOR",
-        "132": "NAND Schmitt",
         "02": "NOR",
         "125": "tri-state buffer, OE low",
         "126": "tri-state buffer, OE high",
@@ -569,6 +568,12 @@ def compose_name(entry, fam):
         if fam == "CMOS":
             return f"74HC-class {base} (CMOS; HC not confirmed)"
         return f"74-series {base} (family signature indeterminate)"
+    if kind == "NAND_TWIN":
+        if fam == "LS":
+            return "74LS00 / 74LS132 (Schmitt split not available)"
+        if fam == "CMOS":
+            return "74HC-class 00 / 132 (NAND; Schmitt split not available)"
+        return "quad NAND (family indet.)"
     if kind == "INV":
         if fam == "LS":
             return "74LS04 / 74LS14 (Schmitt split not available)"
@@ -591,8 +596,7 @@ OR = lambda a, b: a | b
 XOR = lambda a, b: a ^ b
 NOR = lambda a, b: 1 - (a | b)
 
-QG_PAIRS = [(1, 2, 3), (5, 6, 4), (9, 10, 8), (12, 13, 11)]
-N132_PAIRS = [(1, 2, 3), (4, 5, 6), (9, 10, 8), (12, 13, 11)]
+QG_PAIRS = [(1, 2, 3), (4, 5, 6), (9, 10, 8), (12, 13, 11)]
 N02_PAIRS = [(2, 3, 1), (5, 6, 4), (8, 9, 10), (11, 12, 13)]
 
 MODELS = [
@@ -604,7 +608,9 @@ MODELS = [
     (QuadGate("74HC08", QG_PAIRS, AND, QG_IN, QG_OUT), "08"),
     (QuadGate("74HC32", QG_PAIRS, OR, QG_IN, QG_OUT), "32"),
     (QuadGate("74HC86", QG_PAIRS, XOR, QG_IN, QG_OUT), "86"),
-    (QuadGate("74HC132", N132_PAIRS, NAND, N132_IN, N132_OUT), "132"),
+    # A genuine 132 is the same chip to the vectors as a 00:
+    # both must land on the single twin entry (base "00").
+    (QuadGate("74HC132", QG_PAIRS, NAND, QG_IN, QG_OUT), "00"),
     (QuadGate("74HC02", N02_PAIRS, NOR, N02_IN, N02_OUT), "02"),
     (HexInverter(), "04"),
     (TriBuffer("74HC125", oe_active_high=False), "125"),
@@ -619,11 +625,10 @@ EXPECTED_NAMES_CMOS = {
     "193": "74HC-class 193 (CMOS; HC not confirmed)",
     "192": "74HC-class 192 (CMOS; HC not confirmed)",
     "191": "74HC-class 191 (CMOS; HC not confirmed)",
-    "00": "74HC-class 00 (NAND)",
+    "00": "74HC-class 00 / 132 (NAND; Schmitt split not available)",
     "08": "74HC-class 08 (AND)",
     "32": "74HC-class 32 (OR)",
     "86": "74HC-class 86 (XOR)",
-    "132": "74HC-class 132 (NAND Schmitt)",
     "02": "74HC-class 02 (NOR)",
     "04": "hex inverter, CMOS (74HC04 / 74HC14 / CD40106)",
     "125": "74HC-class 125 (tri-state buffer, OE low)",
@@ -681,6 +686,12 @@ def main():
     check(compose_name(LABELS["04"], "LS") ==
           "74LS04 / 74LS14 (Schmitt split not available)",
           "naming: LS inverter keeps the twin caveat")
+    check(compose_name(LABELS["00"], "LS") ==
+          "74LS00 / 74LS132 (Schmitt split not available)",
+          "naming: LS quad NAND composes as the 00/132 twin")
+    check(compose_name(LABELS["00"], "CMOS") ==
+          "74HC-class 00 / 132 (NAND; Schmitt split not available)",
+          "naming: CMOS quad NAND composes as the hedged 00/132 twin")
 
     total = "ALL PASS" if failures == 0 else f"{failures} FAILURES"
     print(f"\nsim_stage4: {total}")

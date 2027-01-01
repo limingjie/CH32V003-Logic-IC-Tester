@@ -804,7 +804,7 @@ typedef struct {
 #define S_CNT(p, d, mod, mx) { OP_COUNT,    (p), (mx), (d), (mod), 0, 0 }
 #define S_END                { OP_END,      0,   0,    0, 0,    0, 0 }
 
-enum { EK_COUNTER, EK_NAND00, EK_NAND132, EK_AND08, EK_OR32, EK_XOR86,
+enum { EK_COUNTER, EK_NAND_TWIN, EK_AND08, EK_OR32, EK_XOR86,
        EK_NOR02, EK_INV, EK_BUF125, EK_BUF126 };
 
 typedef struct {
@@ -906,13 +906,22 @@ static const step_t STEPS_191[] = {
 /* sees all of 00/01/10/11 — a bridge between adjacent pins corrupts */
 /* at least one gate's combo in at least one round.                  */
 
-#define QG_IN  (PB(1)|PB(2)|PB(5)|PB(6)|PB(9)|PB(10)|PB(12)|PB(13))
-#define QG_OUT (PB(3)|PB(4)|PB(8)|PB(11))
+/* ONE layout for every quad 2-input gate — 74x00, 08, 32, 86 and
+ * 132 all share it (TI SN74HC32 datasheet SCLS200F, Pin Functions
+ * table; the same table appears in the 00/08/86/132 datasheets):
+ * inputs {1,2,4,5,9,10,12,13}, outputs {3,6,8,11}; gate 2 is
+ * 2A = pin 4, 2B = pin 5, 2Y = pin 6. (An earlier build put the
+ * 00/08/32/86 on a {3,4,8,11}-output layout and the 132 alone on
+ * this one — the bench caught it: a genuine 74HC32 matched the
+ * "132" pattern and failed the NAND truth table. All five parts
+ * use the masks below.) */
+#define QG_IN  (PB(1)|PB(2)|PB(4)|PB(5)|PB(9)|PB(10)|PB(12)|PB(13))
+#define QG_OUT (PB(3)|PB(6)|PB(8)|PB(11))
 /* rounds as (G1,G2,G3,G4) combos: R1 00/01/10/11, R2 01/10/11/00,
  * R3 10/11/00/01, R4 11/00/01/10 */
-#define QG_R1 (PB(6)|PB(9)|PB(12)|PB(13))
-#define QG_R2 (PB(2)|PB(5)|PB(9)|PB(10))
-#define QG_R3 (PB(1)|PB(5)|PB(6)|PB(13))
+#define QG_R1 (PB(5)|PB(9)|PB(12)|PB(13))
+#define QG_R2 (PB(2)|PB(4)|PB(9)|PB(10))
+#define QG_R3 (PB(1)|PB(4)|PB(5)|PB(13))
 #define QG_R4 (PB(1)|PB(2)|PB(10)|PB(12))
 
 #define QUAD_STEPS(EXP1, EXP2, EXP3, EXP4) \
@@ -922,27 +931,24 @@ static const step_t STEPS_191[] = {
 	S_SET(QG_IN, QG_R4), S_EXP(QG_OUT, (EXP4)), \
 	S_END
 
-static const step_t STEPS_NAND00[] = { QUAD_STEPS(
-	PB(3)|PB(4)|PB(8),  PB(3)|PB(4)|PB(11),
-	PB(3)|PB(8)|PB(11), PB(4)|PB(8)|PB(11)) };
 static const step_t STEPS_AND08[] = { QUAD_STEPS(
-	PB(11), PB(8), PB(4), PB(3)) };
+	PB(11), PB(8), PB(6), PB(3)) };
 static const step_t STEPS_OR32[] = { QUAD_STEPS(
-	PB(4)|PB(8)|PB(11), PB(3)|PB(4)|PB(8),
-	PB(3)|PB(4)|PB(11), PB(3)|PB(8)|PB(11)) };
+	PB(6)|PB(8)|PB(11), PB(3)|PB(6)|PB(8),
+	PB(3)|PB(6)|PB(11), PB(3)|PB(8)|PB(11)) };
 static const step_t STEPS_XOR86[] = { QUAD_STEPS(
-	PB(4)|PB(8), PB(3)|PB(4), PB(3)|PB(11), PB(8)|PB(11)) };
+	PB(6)|PB(8), PB(3)|PB(6), PB(3)|PB(11), PB(8)|PB(11)) };
 
-/* 74HC132: its OWN pinout (Nexperia/TI 74HC132) — gate 2 sits on
- * pins 4/5 -> 6, not 5/6 -> 4. It does not share the 7400 layout,
- * so the 00 and the 132 are split by pinout, not by truth table. */
-#define N132_IN  (PB(1)|PB(2)|PB(4)|PB(5)|PB(9)|PB(10)|PB(12)|PB(13))
-#define N132_OUT (PB(3)|PB(6)|PB(8)|PB(11))
-static const step_t STEPS_NAND132[] = {
-	S_SET(N132_IN, PB(5)|PB(9)|PB(12)|PB(13)),  S_EXP(N132_OUT, PB(3)|PB(6)|PB(8)),
-	S_SET(N132_IN, PB(2)|PB(4)|PB(9)|PB(10)),  S_EXP(N132_OUT, PB(3)|PB(6)|PB(11)),
-	S_SET(N132_IN, PB(1)|PB(4)|PB(5)|PB(13)),  S_EXP(N132_OUT, PB(3)|PB(8)|PB(11)),
-	S_SET(N132_IN, PB(1)|PB(2)|PB(10)|PB(12)), S_EXP(N132_OUT, PB(6)|PB(8)|PB(11)),
+/* Quad NAND — 74x00 and 74x132. Same layout (above) and the same
+ * truth table; the only difference between the parts is the 132's
+ * Schmitt inputs, which no measurement in this build can split
+ * (the same limit as 04/14 below). ONE twin entry, honest verdict:
+ * EK_NAND_TWIN in s4_compose_name(). */
+static const step_t STEPS_NAND[] = {
+	S_SET(QG_IN, PB(5)|PB(9)|PB(12)|PB(13)),  S_EXP(QG_OUT, PB(3)|PB(6)|PB(8)),
+	S_SET(QG_IN, PB(2)|PB(4)|PB(9)|PB(10)),  S_EXP(QG_OUT, PB(3)|PB(6)|PB(11)),
+	S_SET(QG_IN, PB(1)|PB(4)|PB(5)|PB(13)),  S_EXP(QG_OUT, PB(3)|PB(8)|PB(11)),
+	S_SET(QG_IN, PB(1)|PB(2)|PB(10)|PB(12)), S_EXP(QG_OUT, PB(6)|PB(8)|PB(11)),
 	S_END
 };
 
@@ -1001,11 +1007,10 @@ static const libentry_t LIB[] = {
 	{ EK_COUNTER, "193", "counter 193",            0, CTR_IN,  CTR_OUT,  { 3, 2, 6, 7 }, 0, STEPS_193 },
 	{ EK_COUNTER, "192", "counter 192",            0, CTR_IN,  CTR_OUT,  { 3, 2, 6, 7 }, 0, STEPS_192 },
 	{ EK_COUNTER, "191", "counter 191",            0, CTR_IN,  CTR_OUT,  { 3, 2, 6, 7 }, 0, STEPS_191 },
-	{ EK_NAND00,  "00",  "NAND", 1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_NAND00 },
+	{ EK_NAND_TWIN, "00", "NAND (00/132)", 1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_NAND },
 	{ EK_AND08,   "08",  "AND",  1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_AND08 },
 	{ EK_OR32,    "32",  "OR",   1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_OR32 },
 	{ EK_XOR86,   "86",  "XOR",  1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_XOR86 },
-	{ EK_NAND132, "132", "NAND Schmitt", 1, N132_IN, N132_OUT, { 0, 0, 0, 0 }, 0, STEPS_NAND132 },
 	{ EK_NOR02,   "02",  "NOR",   1, N02_IN, N02_OUT, { 0, 0, 0, 0 }, 0, STEPS_NOR02 },
 	{ EK_INV,     "04",  "hex inverter",           1, INV_IN,  INV_OUT,  { 0, 0, 0, 0 }, 0, STEPS_INV },
 	{ EK_BUF125,  "125", "tri-state buffer, OE low",  1, BUF_IN, BUF_OUT, { 0, 0, 0, 0 }, 1, STEPS_BUF125 },
@@ -1237,6 +1242,18 @@ static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
 			snprintf(buf, n, "74HC-class %s (CMOS; HC not confirmed)", e->base);
 		else
 			snprintf(buf, n, "74-series %s (family indet.)", e->base);
+		break;
+	case EK_NAND_TWIN:
+		/* 00 / 132 share the quad layout and one truth table;
+		 * only the 132's Schmitt inputs differ, and nothing
+		 * available to this build separates them — the twin
+		 * verdict, exactly as for 04 / 14 below. */
+		if (fam_class == FAM_LS)
+			snprintf(buf, n, "74LS00 / 74LS132 (Schmitt split not available)");
+		else if (fam_class == FAM_CMOS)
+			snprintf(buf, n, "74HC-class 00 / 132 (NAND; Schmitt split not available)");
+		else
+			snprintf(buf, n, "quad NAND (family indet.)");
 		break;
 	case EK_INV:
 		/* 04 / 14 / 40106 share this layout and one truth table,
