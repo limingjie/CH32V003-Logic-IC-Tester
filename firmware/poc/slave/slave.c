@@ -6,7 +6,9 @@
  * + status), SETCH (apply 8 channel modes), READ (8 ADC values +
  * packed levels), ALL_OFF, SET_GATES, RELTEST (the §7 release
  * test, executed locally — its ~3 us sample point cannot cross
- * a millisecond bus).
+ * a millisecond bus), FETCH (serve a slave-resident Stage 4
+ * library image in <= 20-byte chunks; the master assembles it
+ * and executes it locally — this chip still never runs a test).
  *
  * ONE power gate is fitted in this POC build: Q9, the VCC switch
  * for contact 16 — CJ2301 (P-channel, active LOW) on PC0, with a
@@ -38,6 +40,8 @@
 #include "pinmap_poc.h"
 #include "bus.h"
 #include "channels.h"
+#include "library_slave.h" /* GENERATED slave-resident library
+                            * images (tools/gen_library.py) */
 
 #define BUTTON_PIN PC1 /* press = LOW, internal pull-up (plan App. A) */
 #define GATE_VCC_PIN PC0 /* Q9 gate: CJ2301 VCC C16, active LOW,
@@ -233,6 +237,29 @@ int main(void)
 				reply(CMD_READ, pay, 17);
 				break;
 			}
+			case CMD_FETCH:
+				if (f.len == 3) {
+					/* [entry index][offset u16 LE] -> the
+					 * image bytes from offset, at most one
+					 * payload. Silence for master-resident
+					 * entries and out-of-range offsets. */
+					unsigned idx = f.payload[0];
+					uint16_t off = (uint16_t)(f.payload[1] |
+					               ((uint16_t)f.payload[2] << 8));
+					if (idx < S4_NLIB && S4S_OFF[idx] != 0xFFFF) {
+						const uint8_t *img =
+							S4S_IMAGE + S4S_OFF[idx];
+						uint16_t total = (uint16_t)(img[0] |
+						               ((uint16_t)img[1] << 8));
+						if (off < total) {
+							uint16_t n = (uint16_t)(total - off);
+							if (n > BUS_MAX_PAY) n = BUS_MAX_PAY;
+							reply(CMD_FETCH, img + off,
+							      (uint8_t)n);
+						}
+					}
+				}
+				break;
 			case CMD_ALL_OFF: {
 				apply_all_off();
 				uint8_t ack = BUS_ACK;

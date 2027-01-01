@@ -35,6 +35,16 @@
                             * ADC counts (LE) from the slave-local §7
                             * release test (its timing is ~3 us — it
                             * cannot be orchestrated over this bus) */
+#define CMD_FETCH     0x08 /* payload: [entry index][offset u16 LE];
+                            * resp: up to BUS_MAX_PAY bytes of the
+                            * entry's library image (slave flash,
+                            * library_slave.h) starting at offset.
+                            * No response if the entry is not
+                            * slave-resident or offset >= image size.
+                            * The master assembles the whole image
+                            * (its first 2 bytes are its total length)
+                            * and executes it locally — step timing
+                            * never crosses the bus. */
 #define BUS_ACK     0x5A
 
 /* CMD_POLL response payload:

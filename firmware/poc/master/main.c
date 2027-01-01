@@ -41,6 +41,12 @@
 #include "pinmap_poc.h"
 #include "bus.h"
 #include "channels.h"
+#ifdef OLED_BUILD
+#include "oled.h" /* OLED variant (Phase 3): replaces printf with
+               * the OLED log + result screens; see oled.h */
+static char ui_name[128]; /* Stage 4's composed name, for the
+                           * result screen; empty = fingerprint only */
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Console: ch32fun's SWIO debug printf (see header comment).
@@ -48,7 +54,9 @@
  * mini_* helpers, so printf is declared here. Every report line
  * below is the master relaying its own results and the slave's
  * bus replies to SWIO; the slave itself never prints.            */
+#ifndef OLED_BUILD
 int printf(const char *format, ...);
+#endif
 int snprintf(char *buffer, unsigned int buffer_len, const char *format, ...);
 
 /* ------------------------------------------------------------------ */
@@ -389,6 +397,9 @@ static void power_abort(const char *tag)
 	printf("[SCAN] %s - power removed under fault rules (VCC %s).\r\n",
 	       tag, confirmed ? "off, confirmed"
 	                      : "unconfirmed - slave watchdog drops it in 500 ms");
+#ifdef OLED_BUILD
+	ui_fault(tag);
+#endif
 }
 
 /* Normal removal: VCC off first (confirmed), then GND (§6). */
@@ -707,11 +718,14 @@ static void stage3_classify(const powermap_t *m, int span,
 /* spirit of FIRMWARE-PLAN §8). An entry is a header {kind, base      */
 /* number, console label, power-map index, expected INPUT mask,       */
 /* expected OUTPUT mask (DUT pin numbers), Q pin list, tri-state      */
-/* flag} plus a step table. Step ops are compact structs: SET drives  */
-/* listed input pins to levels, PULSE_N pulses one pin, EXPECT reads  */
-/* listed pins and compares, EXPECT_Z requires listed pins to be     */
-/* high-impedance (follow a weak pull up AND down), COUNT clocks a    */
-/* pin and verifies a 4-bit count sequence and its modulus.          */
+/* flag} plus a step stream. Steps are stored PK1-packed (one shared  */
+/* (mask, values) dictionary + a byte stream per entry; the packer    */
+/* is tools/gen_library.py, the authoring source is                   */
+/* tools/library_def.py) and decoded one at a time into a step_t:     */
+/* SET drives listed input pins to levels, PULSE_N pulses one pin,    */
+/* EXPECT reads listed pins and compares, EXPECT_Z requires listed    */
+/* pins to be high-impedance (follow a weak pull up AND down), COUNT  */
+/* clocks a pin and verifies a 4-bit count sequence and its modulus.  */
 /*                                                                     */
 /* Execution rules (structural, not by convention):                    */
 /*  - Stage 4 runs only in the Stage 2/3 powered session, and only    */
@@ -787,6 +801,10 @@ static void stage3_classify(const powermap_t *m, int span,
 
 enum { OP_END = 0, OP_SET, OP_PULSE_N, OP_EXPECT, OP_EXPECT_Z, OP_COUNT };
 
+/* A decoded step (the engine's working form). The library stores
+ * steps PK1-packed (see the generated data below); s4_decode()
+ * expands one packed step into this struct, and s4_exec_step()
+ * consumes it exactly as it consumed the old 10-byte structs. */
 typedef struct {
 	uint8_t  op;
 	uint8_t  pin;     /* OP_PULSE_N / OP_COUNT: clock pin (DUT no.) */
@@ -797,15 +815,8 @@ typedef struct {
 	uint16_t values;  /* OP_SET / OP_EXPECT: levels */
 } step_t;
 
-#define S_SET(m, v)          { OP_SET,      0,   0,    0, 0,    (uint16_t)(m), (uint16_t)(v) }
-#define S_PULSE(p, n)        { OP_PULSE_N,  (p), (n),  0, 0,    0, 0 }
-#define S_EXP(m, v)          { OP_EXPECT,   0,   0,    0, 0,    (uint16_t)(m), (uint16_t)(v) }
-#define S_EXPZ(m)            { OP_EXPECT_Z, 0,   0,    0, 0,    (uint16_t)(m), 0 }
-#define S_CNT(p, d, mod, mx) { OP_COUNT,    (p), (mx), (d), (mod), 0, 0 }
-#define S_END                { OP_END,      0,   0,    0, 0,    0, 0 }
-
 enum { EK_COUNTER, EK_NAND_TWIN, EK_AND08, EK_OR32, EK_XOR86,
-       EK_NOR02, EK_INV, EK_BUF125, EK_BUF126 };
+       EK_NOR02, EK_INV, EK_BUF125, EK_BUF126, EK_PART, EK_CD };
 
 typedef struct {
 	uint8_t     kind;
@@ -815,208 +826,222 @@ typedef struct {
 	uint16_t    in_mask, out_mask; /* DUT pin numbers, bit = pin-1 */
 	uint8_t     q[4];    /* COUNT: QA, QB, QC, QD pin numbers */
 	uint8_t     tristate;
-	const step_t *steps;
+	const uint8_t *steps; /* PK1 stream (S4_BLOB, or a fetched copy) */
+	const uint32_t *dict; /* pair dictionary for steps: S4_DICT for
+	                       * master-resident entries, the fetched
+	                       * pair table for slave-resident ones */
 } libentry_t;
 
-/* --- Counter step tables (DIP-16, Standard DIP-16 map) ------------ */
+/* The step tables and the library index live in the generated
+ * block below (PK1 packing: one shared (mask, values) dictionary
+ * plus one byte stream per entry — see tools/gen_library.py).
+ * The tables' design notes (counter discrimination, the staggered
+ * quad-gate rounds, the tri-state Z proofs) are in the Stage-4
+ * header comment above and in tools/library_def.py. */
 
-#define CTR_IN   (PB(1)|PB(4)|PB(5)|PB(9)|PB(10)|PB(11)|PB(14)|PB(15))
-#define CTR_OUT  (PB(2)|PB(3)|PB(6)|PB(7)|PB(12)|PB(13))
-#define CTR_Q    (PB(3)|PB(2)|PB(6)|PB(7))
-#define CTR_REST (PB(4)|PB(5)|PB(11))            /* clocks idle, no load */
-#define CTR_LD5  (PB(15)|PB(10)|PB(4)|PB(5)|PB(11)) /* data = 5, rest held */
-
-static const step_t STEPS_193[] = {
-	S_SET(CTR_IN, CTR_REST),
-	S_SET(CTR_IN, CTR_LD5),              /* present 5 on A..D */
-	S_SET(PB(11), 0),                    /* LOAD̅ assert (async, all three) */
-	S_SET(PB(11), PB(11)),               /* LOAD̅ release — Q = 5 */
-	S_EXP(CTR_Q, PB(3)|PB(6)),           /* readback: Q = 5 */
-	S_SET(PB(14), PB(14)),               /* pin-14 probe: CLR on this part */
-	S_SET(PB(14), 0),
-	S_EXP(CTR_Q|PB(12)|PB(13), PB(12)|PB(13)), /* Q = 0, CO̅/BO̅ idle HIGH */
-	S_CNT(5, 0, 16, 20),                 /* CPU up-count: modulus 16 */
-	S_SET(CTR_IN, CTR_LD5),
-	S_SET(PB(11), 0),
-	S_SET(PB(11), PB(11)),
-	S_EXP(CTR_Q, PB(3)|PB(6)),           /* load confirmation: Q = 5 */
-	S_PULSE(4, 3),                       /* CPD down-count: 5 -> 4 -> 3 -> 2 */
-	S_EXP(CTR_Q, PB(2)),                 /* Q = 2 */
-	S_SET(CTR_IN, CTR_REST),
-	S_END
+/* ==== GENERATED LIBRARY DATA — do not edit by hand.
+ * Source: tools/library_def.py, packed by tools/gen_library.py
+ * (format PK1 + packed index + slave residency: see
+ * gen_library.py). Regenerate with:
+ *   (cd firmware/poc && python3 tools/gen_library.py) */
+#define NLIB 89
+static const uint32_t S4_DICT[] = {
+	0x67190418u, 0x67194618u, 0x04000000u, 0x04000400u,
+	0x00660024u, 0x1B1B1910u, 0x04A400A4u, 0x1B1B030Au,
+	0x04A40424u, 0x1B1B1019u, 0x04A40484u, 0x1B1B0A03u,
+	0x04A404A0u, 0x20002000u, 0x20000000u, 0x18661800u,
+	0x00660002u,
 };
-
-static const step_t STEPS_192[] = {
-	S_SET(CTR_IN, CTR_REST),
-	S_SET(CTR_IN, CTR_LD5),
-	S_SET(PB(11), 0),
-	S_SET(PB(11), PB(11)),
-	S_EXP(CTR_Q, PB(3)|PB(6)),
-	S_SET(PB(14), PB(14)),
-	S_SET(PB(14), 0),
-	S_EXP(CTR_Q|PB(12)|PB(13), PB(12)|PB(13)),
-	S_CNT(5, 0, 10, 20),                 /* CPU up-count: modulus 10 (BCD) */
-	S_SET(CTR_IN, CTR_LD5),
-	S_SET(PB(11), 0),
-	S_SET(PB(11), PB(11)),
-	S_EXP(CTR_Q, PB(3)|PB(6)),
-	S_PULSE(4, 3),
-	S_EXP(CTR_Q, PB(2)),
-	S_SET(CTR_IN, CTR_REST),
-	S_END
+static const uint8_t S4_BLOB[] = {
+	0x20, 0x21, 0x22, 0x23, 0x44, 0x2D, 0x2E, 0x4F, 0xA4, 0x10, 0x14, 0x21,
+	0x22, 0x23, 0x44, 0x83, 0x03, 0x50, 0x20, 0x00, 0x25, 0x46, 0x27, 0x48,
+	0x29, 0x4A, 0x2B, 0x4C, 0x00, 0x25, 0x4C, 0x27, 0x46, 0x29, 0x48, 0x2B,
+	0x4A, 0x00,
 };
-
-static const step_t STEPS_191[] = {
-	S_SET(CTR_IN, CTR_REST),             /* pin4=H (hold), pin5=H (D/U̅=down, level only) */
-	S_SET(CTR_IN, CTR_LD5),
-	S_SET(PB(11), 0),
-	S_SET(PB(11), PB(11)),               /* Q = 5 */
-	S_EXP(CTR_Q, PB(3)|PB(6)),
-	S_SET(PB(14), PB(14)),               /* CLK edge while CTEN̅ = H: no count */
-	S_SET(PB(14), 0),
-	S_EXP(CTR_Q, PB(3)|PB(6)),           /* Q still 5 — pin 14 is a clock, not a clear */
-	S_SET(CTR_IN, CTR_REST),             /* data back to 0 */
-	S_SET(PB(11), 0),
-	S_SET(PB(11), PB(11)),               /* Q = 0 */
-	S_EXP(CTR_Q, 0),
-	/* Direction BEFORE enable, in two separate SET steps (the
-	 * 191 datasheet allows changing D/U̅ only while CE̅ or CLK
-	 * is HIGH; Claude, Stage 4 review): pin 5 first, while
-	 * CTEN̅ (pin 4) is still HIGH... */
-	S_SET(CTR_IN, PB(4)|PB(11)),         /* pin5=L D/U̅ = UP (TI), still disabled */
-	S_SET(CTR_IN, PB(11)),               /* pin4=L: enable, direction unchanged */
-	S_CNT(14, 0, 16, 20),                /* CLK up-count: modulus 16 */
-	/* The same discipline on the way to the down-count
-	 * confirmation: disable first, then change direction. */
-	S_SET(CTR_IN, PB(15)|PB(10)|PB(4)|PB(11)), /* pin4=H: disable, data=5, pin5 still L */
-	S_SET(CTR_IN, CTR_LD5),              /* pin5=H D/U̅ = DOWN, while disabled */
-	S_SET(PB(11), 0),
-	S_SET(PB(11), PB(11)),
-	S_EXP(CTR_Q, PB(3)|PB(6)),           /* Q = 5 */
-	S_SET(CTR_IN, PB(15)|PB(10)|PB(5)|PB(11)), /* pin4=L: enable; pin5 already H (DOWN) */
-	S_PULSE(14, 2),                      /* 5 -> 4 -> 3 */
-	S_EXP(CTR_Q, PB(3)|PB(2)),           /* Q = 3 */
-	S_SET(CTR_IN, CTR_REST),
-	S_END
+static const uint8_t S4_STRS[] = {
+	0x31, 0x39, 0x33, 0x00, 0x63, 0x6F, 0x75, 0x6E, 0x74, 0x65, 0x72, 0x20,
+	0x31, 0x39, 0x33, 0x00, 0x30, 0x30, 0x00, 0x4E, 0x41, 0x4E, 0x44, 0x20,
+	0x28, 0x30, 0x30, 0x2F, 0x31, 0x33, 0x32, 0x29, 0x00, 0x33, 0x32, 0x00,
+	0x4F, 0x52, 0x00,
 };
-
-/* --- Quad-gate step tables (DIP-14, Standard DIP-14 map) ---------- */
-/* Staggered parallel vectors: in every round the four gates see     */
-/* four DIFFERENT input combos, and across the four rounds each gate */
-/* sees all of 00/01/10/11 — a bridge between adjacent pins corrupts */
-/* at least one gate's combo in at least one round.                  */
-
-/* ONE layout for every quad 2-input gate — 74x00, 08, 32, 86 and
- * 132 all share it (TI SN74HC32 datasheet SCLS200F, Pin Functions
- * table; the same table appears in the 00/08/86/132 datasheets):
- * inputs {1,2,4,5,9,10,12,13}, outputs {3,6,8,11}; gate 2 is
- * 2A = pin 4, 2B = pin 5, 2Y = pin 6. (An earlier build put the
- * 00/08/32/86 on a {3,4,8,11}-output layout and the 132 alone on
- * this one — the bench caught it: a genuine 74HC32 matched the
- * "132" pattern and failed the NAND truth table. All five parts
- * use the masks below.) */
-#define QG_IN  (PB(1)|PB(2)|PB(4)|PB(5)|PB(9)|PB(10)|PB(12)|PB(13))
-#define QG_OUT (PB(3)|PB(6)|PB(8)|PB(11))
-/* rounds as (G1,G2,G3,G4) combos: R1 00/01/10/11, R2 01/10/11/00,
- * R3 10/11/00/01, R4 11/00/01/10 */
-#define QG_R1 (PB(5)|PB(9)|PB(12)|PB(13))
-#define QG_R2 (PB(2)|PB(4)|PB(9)|PB(10))
-#define QG_R3 (PB(1)|PB(4)|PB(5)|PB(13))
-#define QG_R4 (PB(1)|PB(2)|PB(10)|PB(12))
-
-#define QUAD_STEPS(EXP1, EXP2, EXP3, EXP4) \
-	S_SET(QG_IN, QG_R1), S_EXP(QG_OUT, (EXP1)), \
-	S_SET(QG_IN, QG_R2), S_EXP(QG_OUT, (EXP2)), \
-	S_SET(QG_IN, QG_R3), S_EXP(QG_OUT, (EXP3)), \
-	S_SET(QG_IN, QG_R4), S_EXP(QG_OUT, (EXP4)), \
-	S_END
-
-static const step_t STEPS_AND08[] = { QUAD_STEPS(
-	PB(11), PB(8), PB(6), PB(3)) };
-static const step_t STEPS_OR32[] = { QUAD_STEPS(
-	PB(6)|PB(8)|PB(11), PB(3)|PB(6)|PB(8),
-	PB(3)|PB(6)|PB(11), PB(3)|PB(8)|PB(11)) };
-static const step_t STEPS_XOR86[] = { QUAD_STEPS(
-	PB(6)|PB(8), PB(3)|PB(6), PB(3)|PB(11), PB(8)|PB(11)) };
-
-/* Quad NAND — 74x00 and 74x132. Same layout (above) and the same
- * truth table; the only difference between the parts is the 132's
- * Schmitt inputs, which no measurement in this build can split
- * (the same limit as 04/14 below). ONE twin entry, honest verdict:
- * EK_NAND_TWIN in s4_compose_name(). */
-static const step_t STEPS_NAND[] = {
-	S_SET(QG_IN, PB(5)|PB(9)|PB(12)|PB(13)),  S_EXP(QG_OUT, PB(3)|PB(6)|PB(8)),
-	S_SET(QG_IN, PB(2)|PB(4)|PB(9)|PB(10)),  S_EXP(QG_OUT, PB(3)|PB(6)|PB(11)),
-	S_SET(QG_IN, PB(1)|PB(4)|PB(5)|PB(13)),  S_EXP(QG_OUT, PB(3)|PB(8)|PB(11)),
-	S_SET(QG_IN, PB(1)|PB(2)|PB(10)|PB(12)), S_EXP(QG_OUT, PB(6)|PB(8)|PB(11)),
-	S_END
+/* Packed index: 4 uint16 per entry — in_mask, out_mask,
+ * qpack_lo, qpack_hi|kind<<4|map<<9|tri<<11|slave<<12.
+ * S4_MOFF holds the S4_BLOB stream offsets of the
+ * master-resident rows only, in row order. lib_get(). */
+static const uint16_t S4_LIB[] = {
+	0x6719, 0x1866, 0x9843, 0x0003, /* 193 */
+	0x6719, 0x1866, 0x9843, 0x1003, /* 192 (slave) */
+	0x6719, 0x1866, 0x9843, 0x1003, /* 191 (slave) */
+	0x1B1B, 0x04A4, 0x0000, 0x0210, /* 00 */
+	0x1B1B, 0x04A4, 0x0000, 0x1220, /* 08 (slave) */
+	0x1B1B, 0x04A4, 0x0000, 0x0230, /* 32 */
+	0x1B1B, 0x04A4, 0x0000, 0x1240, /* 86 (slave) */
+	0x0DB6, 0x1209, 0x0000, 0x1250, /* 02 (slave) */
+	0x1515, 0x0AAA, 0x0000, 0x1260, /* 04 (slave) */
+	0x1B1B, 0x04A4, 0x0000, 0x1A70, /* 125 (slave) */
+	0x1B1B, 0x04A4, 0x0000, 0x1A80, /* 126 (slave) */
+	0x003F, 0x7F40, 0x0000, 0x1090, /* 138 (slave) */
+	0x7637, 0x0948, 0x0000, 0x1090, /* 157 (slave) */
+	0x037F, 0x7C00, 0xB1AE, 0x1095, /* 160 (slave) */
+	0x037F, 0x7C00, 0xB1AE, 0x1095, /* 161 (slave) */
+	0x7E3F, 0x0140, 0x0000, 0x1090, /* 165 (slave) */
+	0x1919, 0x6666, 0x0000, 0x1090, /* 175 (slave) */
+	0x3E00, 0x417F, 0x0000, 0x1890, /* 595 (slave) */
+	0x1E0F, 0x01B0, 0x0000, 0x1290, /* 74 (slave) */
+	0x7E0F, 0x0170, 0x0000, 0x1090, /* 112 (slave) */
+	0x0C00, 0x737F, 0x0000, 0x10A0, /* 4060 (slave) */
+	0x007F, 0x7F00, 0x0000, 0x10A0, /* 4511 (slave) */
+	0x007F, 0x7F00, 0x0000, 0x10A0, /* 4543 (slave) */
+	0x171F, 0x08A0, 0x0000, 0x1290, /* 10 (slave) */
+	0x171F, 0x08A0, 0x0000, 0x1290, /* 27 (slave) */
+	0x1C9F, 0x0320, 0x0000, 0x1290, /* 4075 (slave) */
+	0x1B1B, 0x00A0, 0x0000, 0x1290, /* 20 (slave) */
+	0x1B1B, 0x00A0, 0x0000, 0x1290, /* 21 (slave) */
+	0x0C3F, 0x0080, 0x0000, 0x1290, /* 30 (slave) */
+	0x7800, 0x077F, 0x0000, 0x1090, /* 42 (slave) */
+	0x7F0F, 0x0070, 0x0000, 0x1090, /* 85 (slave) */
+	0x7007, 0x0F78, 0x0000, 0x1090, /* 139 (slave) */
+	0x7007, 0x0F78, 0x0000, 0x1090, /* 155 (slave) */
+	0x7007, 0x0F78, 0x0000, 0x1890, /* 156 (slave) */
+	0x7637, 0x0948, 0x0000, 0x1090, /* 158 (slave) */
+	0x6E37, 0x1148, 0x0000, 0x1090, /* 279 (slave) */
+	0x1F8B, 0x0030, 0x0000, 0x1290, /* 280 (slave) */
+	0x037F, 0x7C00, 0xB1AE, 0x1095, /* 162 (slave) */
+	0x037F, 0x7C00, 0xB1AE, 0x1095, /* 163 (slave) */
+	0x0183, 0x1E3C, 0x0000, 0x1290, /* 164 (slave) */
+	0x6F7F, 0x1000, 0x0000, 0x1090, /* 166 (slave) */
+	0x352D, 0x4A52, 0x0000, 0x1090, /* 174 (slave) */
+	0x7F43, 0x003C, 0x0000, 0x1890, /* 173 (slave) */
+	0x077F, 0x7800, 0x0000, 0x1090, /* 194 (slave) */
+	0x037F, 0x7C00, 0x0000, 0x1090, /* 195 (slave) */
+	0x7F4F, 0x0030, 0x0000, 0x1890, /* 251 (slave) */
+	0x7E3F, 0x0140, 0x0000, 0x1890, /* 253 (slave) */
+	0x7637, 0x0948, 0x0000, 0x1890, /* 257 (slave) */
+	0x7637, 0x0948, 0x0000, 0x1890, /* 258 (slave) */
+	0x007F, 0x7F00, 0x0000, 0x1890, /* 47 (slave) */
+	0x007F, 0x7F00, 0x0000, 0x1090, /* 48 (slave) */
+	0x6A2B, 0x1554, 0x0000, 0x1890, /* 365 (slave) */
+	0x6A2B, 0x1554, 0x0000, 0x1890, /* 366 (slave) */
+	0x6A2B, 0x1554, 0x0000, 0x1890, /* 367 (slave) */
+	0x6A2B, 0x1554, 0x0000, 0x1890, /* 368 (slave) */
+	0x1803, 0x07BC, 0x1483, 0x1293, /* 393 (slave) */
+	0x19B3, 0x060C, 0x0000, 0x12A0, /* 4011 (slave) */
+	0x0F1E, 0x1001, 0x0000, 0x12A0, /* 4012 (slave) */
+	0x1C9F, 0x0320, 0x0000, 0x12A0, /* 4023 (slave) */
+	0x1C9F, 0x0320, 0x0000, 0x12A0, /* 4025 (slave) */
+	0x19B3, 0x060C, 0x0000, 0x12A0, /* 4030 (slave) */
+	0x19B3, 0x060C, 0x0000, 0x12A0, /* 4071 (slave) */
+	0x19B3, 0x060C, 0x0000, 0x12A0, /* 4077 (slave) */
+	0x19B3, 0x060C, 0x0000, 0x12A0, /* 4081 (slave) */
+	0x0F1E, 0x1001, 0x0000, 0x12A0, /* 4082 (slave) */
+	0x1FB3, 0x000C, 0x0000, 0x12A0, /* 4085 (slave) */
+	0x1FB3, 0x0004, 0x0000, 0x12A0, /* 4086 (slave) */
+	0x060C, 0x19B3, 0x0000, 0x12A0, /* 4041 (slave) */
+	0x07BC, 0x1803, 0x0000, 0x12A0, /* 4013 (slave) */
+	0x1E00, 0x617F, 0x0000, 0x10A0, /* 4028 (slave) */
+	0x7007, 0x0F78, 0x0000, 0x10A0, /* 4555 (slave) */
+	0x6161, 0x1E1E, 0x0000, 0x10A0, /* 4015 (slave) */
+	0x7000, 0x0F7F, 0x0000, 0x10A0, /* 4017 (slave) */
+	0x0600, 0x797F, 0x0000, 0x10A0, /* 4020 (slave) */
+	0x0600, 0x797F, 0x0000, 0x10A0, /* 4040 (slave) */
+	0x7779, 0x0806, 0x0000, 0x10A0, /* 4021 (slave) */
+	0x7779, 0x0806, 0x0000, 0x10A0, /* 4014 (slave) */
+	0x4007, 0x3F78, 0x0000, 0x10A0, /* 4026 (slave) */
+	0x6007, 0x1F78, 0x0000, 0x10A0, /* 4033 (slave) */
+	0x5B1D, 0x2462, 0x3966, 0x10A1, /* 4029 (slave) */
+	0x5B1D, 0x2462, 0x3966, 0x10A1, /* 4510 (slave) */
+	0x5B1D, 0x2462, 0x3966, 0x10A1, /* 4516 (slave) */
+	0x4307, 0x3C78, 0x0000, 0x10A0, /* 4518 (slave) */
+	0x4307, 0x3C78, 0x0000, 0x10A0, /* 4520 (slave) */
+	0x3078, 0x4F07, 0x0000, 0x10A0, /* 4042 (slave) */
+	0x6C7C, 0x0303, 0x0000, 0x18A0, /* 4043 (slave) */
+	0x6C7C, 0x1301, 0x0000, 0x18A0, /* 4044 (slave) */
+	0x4007, 0x3F78, 0x0000, 0x18A0, /* 4094 (slave) */
+	0x5A2D, 0x2552, 0x0000, 0x18A0, /* 4502 (slave) */
 };
+static const uint16_t S4_MOFF[] = {
+	0x0000, 0x0014, 0x001D,
+};
+/* ==== END GENERATED LIBRARY DATA ==== */
 
-/* 74HC02 NOR: mirrored layout (Nexperia 74HC02) — outputs on the
- * corner pins {1,4,10,13}, inputs {2,3,5,6,8,9,11,12}. */
-#define N02_IN  (PB(2)|PB(3)|PB(5)|PB(6)|PB(8)|PB(9)|PB(11)|PB(12))
-#define N02_OUT (PB(1)|PB(4)|PB(10)|PB(13))
-static const step_t STEPS_NOR02[] = {
-	S_SET(N02_IN, PB(6)|PB(8)|PB(11)|PB(12)),  S_EXP(N02_OUT, PB(1)),
-	S_SET(N02_IN, PB(3)|PB(5)|PB(8)|PB(9)),    S_EXP(N02_OUT, PB(13)),
-	S_SET(N02_IN, PB(2)|PB(5)|PB(6)|PB(12)),   S_EXP(N02_OUT, PB(10)),
-	S_SET(N02_IN, PB(2)|PB(3)|PB(9)|PB(11)),   S_EXP(N02_OUT, PB(4)),
-	S_END
-};
+/* Unpack index row idx into a working entry. Master-resident
+ * rows resolve against S4_DICT / S4_BLOB / S4_STRS; slave rows
+ * come back with steps == NULL and are completed by s4_fetch(). */
+static void lib_get(unsigned idx, libentry_t *e)
+{
+	const uint16_t *r = &S4_LIB[4 * idx];
+	uint32_t qp = (uint32_t)r[2] | ((uint32_t)(r[3] & 0xF) << 16);
+	e->in_mask = r[0];
+	e->out_mask = r[1];
+	for (int j = 0; j < 4; j++)
+		e->q[j] = (uint8_t)((qp >> (5 * j)) & 0x1F);
+	e->kind = (uint8_t)((r[3] >> 4) & 0x1F);
+	e->map_idx = (uint8_t)((r[3] >> 9) & 3);
+	e->tristate = (uint8_t)((r[3] >> 11) & 1);
+	e->base = NULL;
+	e->label = NULL;
+	e->steps = NULL;
+	e->dict = NULL;
+	if ((r[3] >> 12) & 1) return;    /* slave-resident */
+	e->dict = S4_DICT;
+	/* Stream offset and strings: S4_MOFF and S4_STRS hold one
+	 * slot per master-resident row, in index order — walk. */
+	unsigned mi = 0;
+	const uint8_t *p = S4_STRS;
+	for (unsigned k = 0; k < idx; k++) {
+		if ((S4_LIB[4 * k + 3] >> 12) & 1) continue;
+		mi++;
+		p += strlen((const char *)p) + 1;
+		p += strlen((const char *)p) + 1;
+	}
+	e->steps = S4_BLOB + S4_MOFF[mi];
+	e->base = (const char *)p;
+	e->label = (const char *)p + strlen((const char *)p) + 1;
+}
 
-/* Hex inverters 74HC04 / 74HC14 / CD40106B: one shared layout. */
-#define INV_IN  (PB(1)|PB(3)|PB(5)|PB(9)|PB(11)|PB(13))
-#define INV_OUT (PB(2)|PB(4)|PB(6)|PB(8)|PB(10)|PB(12))
-static const step_t STEPS_INV[] = {
-	S_SET(INV_IN, 0),                    S_EXP(INV_OUT, INV_OUT),
-	S_SET(INV_IN, INV_IN),               S_EXP(INV_OUT, 0),
-	S_SET(INV_IN, PB(1)|PB(5)|PB(11)),   S_EXP(INV_OUT, PB(4)|PB(8)|PB(12)),
-	S_SET(INV_IN, PB(3)|PB(9)|PB(13)),   S_EXP(INV_OUT, PB(2)|PB(6)|PB(10)),
-	S_END
-};
+/* Slave-resident entries (Phase 2b): the entry's image — pair
+ * table, strings and PK1 stream — lives in the slave's flash
+ * and is fetched ONCE over CMD_FETCH into RAM; execution is
+ * local, so step timing never crosses the bus. A failed fetch
+ * skips the entry (the caller says so); a fetched entry is
+ * indistinguishable from a master-resident one downstream. */
+#define FETCH_IMG_MAX 320
+#define FETCH_MAX_PAIRS 56
+static uint8_t  fetch_img[FETCH_IMG_MAX];
+static uint32_t fetch_pairs[FETCH_MAX_PAIRS];
 
-/* Tri-state buffers 74HC125 (OE̅ active LOW) / 74HC126 (OE active
- * HIGH): one layout (Renesas HD74HC125/126) — OE {1,4,10,13},
- * A {2,5,9,12}, Y {3,6,8,11}. First steps hold the enables
- * INACTIVE and prove Z on every output before enabling anything. */
-#define BUF_IN  (PB(1)|PB(2)|PB(4)|PB(5)|PB(9)|PB(10)|PB(12)|PB(13))
-#define BUF_OUT (PB(3)|PB(6)|PB(8)|PB(11))
-#define BUF_OE  (PB(1)|PB(4)|PB(10)|PB(13))
-#define BUF_A   (PB(2)|PB(5)|PB(9)|PB(12))
-static const step_t STEPS_BUF125[] = {
-	S_SET(BUF_IN, BUF_OE),        S_EXPZ(BUF_OUT),  /* OE̅=H: disabled, A=0 */
-	S_SET(BUF_IN, BUF_OE|BUF_A),  S_EXPZ(BUF_OUT),  /* A=1: still Z */
-	S_SET(BUF_IN, 0),             S_EXP(BUF_OUT, 0),          /* enabled, A=0 */
-	S_SET(BUF_IN, BUF_A),         S_EXP(BUF_OUT, BUF_OUT),    /* A=1 */
-	S_SET(BUF_IN, PB(2)|PB(9)),   S_EXP(BUF_OUT, PB(3)|PB(8)), /* stagger */
-	S_SET(BUF_IN, BUF_OE),        S_EXPZ(BUF_OUT),  /* disabled again */
-	S_END
-};
-static const step_t STEPS_BUF126[] = {
-	S_SET(BUF_IN, 0),             S_EXPZ(BUF_OUT),  /* OE=L: disabled, A=0 */
-	S_SET(BUF_IN, BUF_A),         S_EXPZ(BUF_OUT),  /* A=1: still Z */
-	S_SET(BUF_IN, BUF_OE),        S_EXP(BUF_OUT, 0),          /* enabled, A=0 */
-	S_SET(BUF_IN, BUF_OE|BUF_A),  S_EXP(BUF_OUT, BUF_OUT),    /* A=1 */
-	S_SET(BUF_IN, BUF_OE|PB(2)|PB(9)), S_EXP(BUF_OUT, PB(3)|PB(8)),
-	S_SET(BUF_IN, 0),             S_EXPZ(BUF_OUT),  /* disabled again */
-	S_END
-};
-
-/* The library. map_idx: 0 = Standard DIP-16, 1 = Standard DIP-14. */
-static const libentry_t LIB[] = {
-	{ EK_COUNTER, "193", "counter 193",            0, CTR_IN,  CTR_OUT,  { 3, 2, 6, 7 }, 0, STEPS_193 },
-	{ EK_COUNTER, "192", "counter 192",            0, CTR_IN,  CTR_OUT,  { 3, 2, 6, 7 }, 0, STEPS_192 },
-	{ EK_COUNTER, "191", "counter 191",            0, CTR_IN,  CTR_OUT,  { 3, 2, 6, 7 }, 0, STEPS_191 },
-	{ EK_NAND_TWIN, "00", "NAND (00/132)", 1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_NAND },
-	{ EK_AND08,   "08",  "AND",  1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_AND08 },
-	{ EK_OR32,    "32",  "OR",   1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_OR32 },
-	{ EK_XOR86,   "86",  "XOR",  1, QG_IN, QG_OUT, { 0, 0, 0, 0 }, 0, STEPS_XOR86 },
-	{ EK_NOR02,   "02",  "NOR",   1, N02_IN, N02_OUT, { 0, 0, 0, 0 }, 0, STEPS_NOR02 },
-	{ EK_INV,     "04",  "hex inverter",           1, INV_IN,  INV_OUT,  { 0, 0, 0, 0 }, 0, STEPS_INV },
-	{ EK_BUF125,  "125", "tri-state buffer, OE low",  1, BUF_IN, BUF_OUT, { 0, 0, 0, 0 }, 1, STEPS_BUF125 },
-	{ EK_BUF126,  "126", "tri-state buffer, OE high", 1, BUF_IN, BUF_OUT, { 0, 0, 0, 0 }, 1, STEPS_BUF126 },
-};
-#define NLIB (sizeof(LIB) / sizeof(LIB[0]))
+static int s4_fetch(unsigned idx, libentry_t *e)
+{
+	uint16_t total = 0, got = 0;
+	while (total == 0 || got < total) {
+		uint8_t req[3];
+		req[0] = (uint8_t)idx;
+		req[1] = (uint8_t)(got & 0xFF);
+		req[2] = (uint8_t)(got >> 8);
+		frame_t f;
+		if (!bus_cmd(CMD_FETCH, req, 3, &f) || f.len == 0) return 0;
+		if (got + f.len > FETCH_IMG_MAX) return 0;
+		memcpy(fetch_img + got, f.payload, f.len);
+		got = (uint16_t)(got + f.len);
+		if (total == 0) {
+			total = (uint16_t)(fetch_img[0] | (fetch_img[1] << 8));
+			if (total < 3 || total > FETCH_IMG_MAX) return 0;
+		}
+	}
+	uint8_t np = fetch_img[2];
+	if (np > FETCH_MAX_PAIRS) return 0;
+	const uint8_t *p = fetch_img + 3;
+	for (int i = 0; i < np; i++, p += 4)
+		fetch_pairs[i] = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+		                 ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+	e->base = (const char *)p;
+	p += strlen((const char *)p) + 1;
+	e->label = (const char *)p;
+	p += strlen((const char *)p) + 1;
+	e->steps = p;
+	e->dict = fetch_pairs;
+	return 1;
+}
 
 /* --- Stage-4 engine ------------------------------------------------ */
 
@@ -1188,14 +1213,57 @@ static int s4_exec_step(const libentry_t *e, const step_t *s, int idx)
 	}
 }
 
+/* PK1 decoder (format: tools/gen_library.py). Expands the packed
+ * step at *p into *s and returns the cursor past it. A tag byte
+ * outside the defined set decodes as OP_END, so a corrupt stream
+ * stops the entry instead of wandering. */
+static const uint8_t *s4_decode(const uint8_t *p, const uint32_t *dict,
+                                step_t *s)
+{
+	uint8_t t = *p++;
+	memset(s, 0, sizeof(*s));
+	if (t == 0) { s->op = OP_END; return p; }
+	switch (t >> 5) {
+	case 1: case 2: case 3: { /* SET / EXPECT / EXPECT_Z */
+		unsigned idx = t & 0x1F;
+		if (idx == 0x1F) idx = 0x1F + *p++;
+		uint32_t pair = dict[idx];
+		s->op = (uint8_t)((t >> 5) == 1 ? OP_SET :
+		                  (t >> 5) == 2 ? OP_EXPECT : OP_EXPECT_Z);
+		s->mask   = (uint16_t)(pair >> 16);
+		s->values = (uint16_t)(pair & 0xFFFFu);
+		return p;
+	}
+	case 4: /* PULSE_N */
+		s->op = OP_PULSE_N;
+		s->pin = (uint8_t)((t & 0x0F) + 1);
+		s->cnt = *p++;
+		return p;
+	case 5: /* COUNT */
+		s->op = OP_COUNT;
+		s->pin = (uint8_t)((t & 0x0F) + 1);
+		s->dir = (uint8_t)((t >> 4) & 1);
+		s->exp_mod = *p++;
+		s->cnt = *p++;
+		return p;
+	default:
+		s->op = OP_END;
+		return p;
+	}
+}
+
 static int s4_run_entry(const libentry_t *e)
 {
 	s4_drive_ok = (uint16_t)(e->in_mask & s4_cls_in);
 	s4_probe_ok = e->out_mask;
 	s4_modulus = 0;
 	memset(s4_level, 0, sizeof(s4_level));
-	for (int i = 0; e->steps[i].op != OP_END; i++) {
-		int r = s4_exec_step(e, &e->steps[i], i + 1);
+	const uint8_t *p = e->steps;
+	for (int i = 1; ; i++) {
+		step_t st;
+		p = s4_decode(p, e->dict, &st);
+		if (st.op == OP_END) break;
+		int r = s4_exec_step(e, &st, i);
 		if (r <= 0) {
 			s4_release_entry(e);
 			return r;
@@ -1265,10 +1333,17 @@ static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
 		if (fam_class == FAM_LS)
 			snprintf(buf, n, "74LS04 / 74LS14 (Schmitt split n/a)");
 		else if (fam_class == FAM_CMOS)
-			snprintf(buf, n, "hex inverter, CMOS (74HC04 / 74HC14 / CD40106)");
+			snprintf(buf, n, "hex inverter, CMOS (74HC04 / 74HC14 / CD40106 / CD4069 / CD4584)");
 		else
 			snprintf(buf, n, "hex inverter (family indet.)");
 		break;
+	case EK_CD:
+		if (fam_class == FAM_CMOS) {
+			snprintf(buf, n, "CD%sB (%s)", e->base, e->label);
+			break;
+		}
+		/* a TTL-type match on a CD-only layout has no real
+		 * part; fall through to the generic wording */
 	default: /* numbered gates and buffers */
 		if (fam_class == FAM_LS)
 			snprintf(buf, n, "74LS%s", e->base);
@@ -1284,6 +1359,12 @@ static void stage4_identify(const powermap_t *m, int span,
                             const uint8_t *pin_class)
 {
 	printf("[SCAN] Stage 4: functional identification\r\n");
+#ifdef OLED_BUILD
+	ui_note("STAGE 4: FUNCTIONAL ID");
+#endif
+#ifdef OLED_BUILD
+	ui_name[0] = 0;
+#endif
 	s4_span = span;
 	s4_cls_in = 0;
 	s4_cls_out = 0;
@@ -1294,11 +1375,18 @@ static void stage4_identify(const powermap_t *m, int span,
 
 	int eligible = 0, identified = 0;
 	for (unsigned i = 0; i < NLIB && pwr_active; i++) {
-		const libentry_t *e = &LIB[i];
+		libentry_t ent;
+		const libentry_t *e = &ent;
+		lib_get(i, &ent);
 		if (&MAPS[e->map_idx] != m) continue;   /* wrong power map */
 		if (!s4_pattern_match(e)) continue;     /* wrong pin pattern:
 		                                         * not one pin driven */
 		eligible++;
+		if (e->steps == NULL && !s4_fetch(i, &ent)) {
+			printf("  Candidate (entry %u): library fetch failed,"
+			       " skipped.\r\n", i);
+			continue;
+		}
 		printf("  Candidate: %s...\r\n", e->label);
 		int r = s4_run_entry(e);
 		if (bus_fault) {
@@ -1320,6 +1408,9 @@ static void stage4_identify(const powermap_t *m, int span,
 			}
 			char name[128];
 			s4_compose_name(e, name, sizeof(name));
+#ifdef OLED_BUILD
+			snprintf(ui_name, sizeof(ui_name), "%s", name);
+#endif
 			if (e->kind == EK_COUNTER && s4_modulus)
 				printf("  Identified: %s (COUNT modulus %d confirmed).\r\n",
 				       name, s4_modulus);
@@ -1355,6 +1446,9 @@ static void run_powered_stages(const powermap_t *m, int span)
 	}
 
 	printf("[SCAN] Stage 2: applying power (GND first, then VCC)\r\n");
+#ifdef OLED_BUILD
+	ui_note("STAGE 2: POWER ON");
+#endif
 	fam_class = FAM_NONE; /* per-scan state for Stages 3/4 */
 	if (!power_on(m)) return; /* the abort path already removed power */
 	stage2_census(m, span);
@@ -1362,6 +1456,9 @@ static void run_powered_stages(const powermap_t *m, int span)
 		uint8_t pin_class[17] = { 0 };
 		int n_in = 0, n_out = 0;
 		printf("[SCAN] Stage 3: pin classification (fight probe)\r\n");
+#ifdef OLED_BUILD
+		ui_note("STAGE 3: PIN CLASS");
+#endif
 		stage3_classify(m, span, &n_in, &n_out, pin_class);
 		/* No loaded-drive measurement here: it was removed.
 		 * While a channel drives against a DUT output, the
@@ -1393,6 +1490,22 @@ static void run_powered_stages(const powermap_t *m, int span)
 				if (pwr_active) {
 					printf("[SCAN] Result: %d inputs, %d outputs, power map \"%s\".\r\n",
 					       n_in, n_out, m->name);
+#ifdef OLED_BUILD
+					{
+						uint16_t uin = 0, uout = 0;
+						for (int pin = 1; pin <= span; pin++) {
+							if (pin_class[pin] == PINCLS_INPUT)
+								uin |= PB(pin);
+							else if (pin_class[pin] == PINCLS_OUTPUT)
+								uout |= PB(pin);
+						}
+						ui_result(ui_name[0] ? ui_name : NULL,
+						          fam_class == FAM_LS ? "TTL-TYPE (PROB. LS)" :
+						          fam_class == FAM_CMOS ? "CMOS" :
+						          fam_class == FAM_MIXED ? "MIXED" : "INDET",
+						          m->name, m->vcc, m->gnd, span, uin, uout);
+					}
+#endif
 					power_off();
 				}
 			}
@@ -1495,6 +1608,9 @@ static void analyze_and_report(void)
 	}
 
 	printf("[SCAN] Stage 1: power map match\r\n");
+#ifdef OLED_BUILD
+	ui_note("STAGE 1: MAP MATCH");
+#endif
 	if (gnd_node)
 		printf("  %s detected on PIN %d\r\n", "GND", contact_to_pin(gnd_node, span));
 	else
@@ -1550,13 +1666,22 @@ static void analyze_and_report(void)
 			           gnd_cnt[c], vcc_cnt[c], populated[c] ? "yes" : "no");
 		}
 		printf("[SCAN] Result: NO MATCH (no power applied).\r\n");
+#ifdef OLED_BUILD
+		ui_result(NULL, "INDET", "NONE", 0, 0, span, 0, 0);
+#endif
 	}
 }
 
 static void do_scan(const char *trigger)
 {
+#ifdef OLED_BUILD
+	ui_scan_start();
+#endif
 	printf("\r\n[SCAN] %s - starting identification.\r\n", trigger);
 	printf("[SCAN] Stage 0: unpowered census\r\n");
+#ifdef OLED_BUILD
+	ui_note("STAGE 0: CENSUS");
+#endif
 	run_scan_matrix();
 	analyze_and_report();
 }
@@ -1578,6 +1703,10 @@ int main(void)
 
 	bus_init();
 	Delay_Ms(50);
+#ifdef OLED_BUILD
+	oled_init();
+	ui_splash();
+#endif
 
 	int boot_power_ok = 1; /* cleared if the slave's VCC gate
 	                        * cannot be confirmed OFF at boot */

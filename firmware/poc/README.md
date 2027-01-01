@@ -53,6 +53,28 @@ and a report the master prints over SWIO.
   Stage 3 (74LS… for a TTL-type verdict; hedged class wording for
   CMOS, which this build cannot split further).
 
+  *Step storage (PK1):* the tables are bit-packed — one shared
+  dictionary of (mask, values) payloads plus a byte stream per
+  entry (tools/library_def.py is the authoring source,
+  tools/gen_library.py the packer; 1,390 B of 10 B/step structs
+  became 397 B of dictionary + streams). tools/sim_stage4.py
+  parses the packed data out of main.c, proves it decodes back
+  to the reference streams step-for-step, and runs its model
+  matrix against the decoded streams.
+
+  *Residency (Phase 2b):* the whole library no longer fits the
+  master's 16 K, so entries live in one of two places. The
+  master keeps a packed 10 B/entry index (masks, Q pins, kind —
+  no pointers) plus the dictionary, streams and strings of the
+  master-resident entries (the original eleven, 397 B). Every
+  other entry is a self-contained image in the SLAVE's flash
+  (common/library_slave.h: pair table, strings, stream). At
+  identification time a slave-resident candidate is fetched
+  ONCE over CMD_FETCH into RAM and executed locally — step
+  timing never crosses the bus, and a failed fetch just skips
+  the candidate. The sim decodes slave entries from their
+  images, so the fetch path is proven with the rest.
+
   *Tri-state matching rule:* a disabled tri-state output
   classifies as INPUT at Stage 3, so the 125/126 entries do not
   demand exact mask equality. They match when every pin the
@@ -74,11 +96,14 @@ and a report the master prints over SWIO.
 
 **Is:** Stages 0–4 of the funnel on a breadboard, with the
 plan's power-sequencing and fault rules implemented in POC form.
+An OLED build variant of the master exists (Phase 3, below);
+the default bench build remains the SWIO console one.
 
-**Is not:** the tester. There is **no OLED**, the Stage-4
-library holds only the counter cluster and the common gates
-listed above (not the full 29-type library of the plan, so most
-parts still end at a fingerprint), and only **3 of the 9**
+**Is not:** the tester. No OLED is fitted on the bench rig
+(the variant above exists but is untested on hardware), the
+Stage-4 library is still smaller than the plan's full library
+(it grows batch by batch; most parts still end at a
+fingerprint), and only **3 of the 9**
 power MOSFETs are fitted — maps needing VCC/GND anywhere else
 (74x73, 74x90, DIP-8, 74x76…) are matched by Stage 1 and then
 politely refused, never powered. Thresholds are the plan's
@@ -209,6 +234,22 @@ Both firmwares build against the vendored minimized ch32fun at
 `~/workspace/logic-tester/ch32fun/` (copied from the owner's
 CH32V003-Segment-LCD repo, plan Rev 8), clocked at the full
 48 MHz via each directory's `funconfig.h`.
+
+**OLED variant of the master (Phase 3):**
+`cd master && make -f Makefile.oled build` → `main_oled.bin`.
+Same firmware with `OLED_BUILD` on: no console printf at all
+(the calls are macro-discarded, so the debug strings are never
+linked), and the plan's screens on an SSD1306/SSD1315 128×64
+module wired to U1 PC1 (SDA) / PC2 (SCL) — the plan's pins,
+unused by the POC rig, so there is no conflict; the module is
+simply not fitted on the bench rig today. Screens: boot
+splash, stage-progress notes, fault screen, and a result
+screen that always fits one 128×64 screen (name wrapped ≤ 3
+lines, family, power map, VCC/GND DUT pins, IN/OUT pin lists
+that wrap or degrade to counts — never scroll). Driver and UI
+live in `master/oled.h`; it compiles warning-free in the
+sandbox check but is **not hardware-tested** — first bench
+check: splash appears, then a scan's result screen.
 
 ## Flash — one chip at a time
 
