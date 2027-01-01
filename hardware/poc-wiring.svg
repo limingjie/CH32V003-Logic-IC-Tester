@@ -1,0 +1,247 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1380" viewBox="0 0 1680 1380">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<style>text{font-family:DejaVu Sans,Arial,sans-serif} .t{font-size:26px;font-weight:bold} .h{font-size:17px;font-weight:bold} .n{font-size:14.5px} .sm{font-size:13px} .mono{font-family:DejaVu Sans Mono,monospace;font-size:13.5px}</style>
+<text x="40" y="48" class="t" text-anchor="start" fill="#111">POC wiring — unpowered pin detection only (no MOSFETs, no OLED)</text>
+<text x="40" y="76" class="n" text-anchor="start" fill="#444">2× CH32V003F4P6 · 16 channels via 330 Ω · bus on PC6 · button on U2 PC1 · master prints over SWIO via the WCH-LinkE</text>
+<rect x="40" y="100" width="250" height="338" fill="#f4f6f8" stroke="#333" stroke-width="1.6" rx="6"/>
+<text x="165" y="126" class="h" text-anchor="middle" fill="#111">U1 — MAIN</text>
+<text x="165" y="146" class="sm" text-anchor="middle" fill="#555">contacts 1-8 (left column)</text>
+<text x="54" y="183" class="mono" text-anchor="start" fill="#111">PD4 (A7)</text>
+<text x="276" y="183" class="mono" text-anchor="end" fill="#111">contact 1</text>
+<line x1="290" y1="178" x2="302" y2="178" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="217" class="mono" text-anchor="start" fill="#111">PD3 (A4)</text>
+<text x="276" y="217" class="mono" text-anchor="end" fill="#111">contact 2</text>
+<line x1="290" y1="212" x2="302" y2="212" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="251" class="mono" text-anchor="start" fill="#111">PD5 (A5)</text>
+<text x="276" y="251" class="mono" text-anchor="end" fill="#111">contact 3</text>
+<line x1="290" y1="246" x2="302" y2="246" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="285" class="mono" text-anchor="start" fill="#111">PD2 (A3)</text>
+<text x="276" y="285" class="mono" text-anchor="end" fill="#111">contact 4</text>
+<line x1="290" y1="280" x2="302" y2="280" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="319" class="mono" text-anchor="start" fill="#111">PD6 (A6)</text>
+<text x="276" y="319" class="mono" text-anchor="end" fill="#111">contact 5</text>
+<line x1="290" y1="314" x2="302" y2="314" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="353" class="mono" text-anchor="start" fill="#111">PA1 (A1)</text>
+<text x="276" y="353" class="mono" text-anchor="end" fill="#111">contact 6</text>
+<line x1="290" y1="348" x2="302" y2="348" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="387" class="mono" text-anchor="start" fill="#111">PA2 (A0)</text>
+<text x="276" y="387" class="mono" text-anchor="end" fill="#111">contact 7</text>
+<line x1="290" y1="382" x2="302" y2="382" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="421" class="mono" text-anchor="start" fill="#111">PC4 (A2)</text>
+<text x="276" y="421" class="mono" text-anchor="end" fill="#111">contact 8</text>
+<line x1="290" y1="416" x2="302" y2="416" stroke="#333" stroke-width="1.6"/>
+<rect x="40" y="600" width="250" height="338" fill="#f4f6f8" stroke="#333" stroke-width="1.6" rx="6"/>
+<text x="165" y="626" class="h" text-anchor="middle" fill="#111">U2 — SLAVE</text>
+<text x="165" y="646" class="sm" text-anchor="middle" fill="#555">contacts 9-16 (right column)</text>
+<text x="54" y="683" class="mono" text-anchor="start" fill="#111">PD4 (A7)</text>
+<text x="276" y="683" class="mono" text-anchor="end" fill="#111">contact 16</text>
+<line x1="290" y1="678" x2="302" y2="678" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="717" class="mono" text-anchor="start" fill="#111">PD3 (A4)</text>
+<text x="276" y="717" class="mono" text-anchor="end" fill="#111">contact 15</text>
+<line x1="290" y1="712" x2="302" y2="712" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="751" class="mono" text-anchor="start" fill="#111">PD5 (A5)</text>
+<text x="276" y="751" class="mono" text-anchor="end" fill="#111">contact 14</text>
+<line x1="290" y1="746" x2="302" y2="746" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="785" class="mono" text-anchor="start" fill="#111">PD2 (A3)</text>
+<text x="276" y="785" class="mono" text-anchor="end" fill="#111">contact 13</text>
+<line x1="290" y1="780" x2="302" y2="780" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="819" class="mono" text-anchor="start" fill="#111">PD6 (A6)</text>
+<text x="276" y="819" class="mono" text-anchor="end" fill="#111">contact 12</text>
+<line x1="290" y1="814" x2="302" y2="814" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="853" class="mono" text-anchor="start" fill="#111">PA1 (A1)</text>
+<text x="276" y="853" class="mono" text-anchor="end" fill="#111">contact 11</text>
+<line x1="290" y1="848" x2="302" y2="848" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="887" class="mono" text-anchor="start" fill="#111">PA2 (A0)</text>
+<text x="276" y="887" class="mono" text-anchor="end" fill="#111">contact 10</text>
+<line x1="290" y1="882" x2="302" y2="882" stroke="#333" stroke-width="1.6"/>
+<text x="54" y="921" class="mono" text-anchor="start" fill="#111">PC4 (A2)</text>
+<text x="276" y="921" class="mono" text-anchor="end" fill="#111">contact 9</text>
+<line x1="290" y1="916" x2="302" y2="916" stroke="#333" stroke-width="1.6"/>
+<rect x="1290" y="120" width="300" height="520" fill="#fdf6e3" stroke="#333" stroke-width="1.6" rx="6"/>
+<text x="1440.0" y="148" class="h" text-anchor="middle" fill="#111">ZIF-16 SOCKET</text>
+<text x="1440.0" y="170" class="sm" text-anchor="middle" fill="#555">chip pin 1 at top</text>
+<rect x="1308" y="197" width="34" height="26" fill="#fff" stroke="#333"/>
+<rect x="1538" y="197" width="34" height="26" fill="#fff" stroke="#333"/>
+<text x="1325" y="215" class="n" text-anchor="middle" fill="#111">1</text>
+<text x="1555" y="215" class="n" text-anchor="middle" fill="#111">16</text>
+<text x="1352" y="215" class="sm" text-anchor="start" fill="#111">pin 1</text>
+<text x="1528" y="215" class="sm" text-anchor="end" fill="#111">pin 16</text>
+<rect x="1308" y="253" width="34" height="26" fill="#fff" stroke="#333"/>
+<rect x="1538" y="253" width="34" height="26" fill="#fff" stroke="#333"/>
+<text x="1325" y="271" class="n" text-anchor="middle" fill="#111">2</text>
+<text x="1555" y="271" class="n" text-anchor="middle" fill="#111">15</text>
+<text x="1352" y="271" class="sm" text-anchor="start" fill="#111">pin 2</text>
+<text x="1528" y="271" class="sm" text-anchor="end" fill="#111">pin 15</text>
+<rect x="1308" y="309" width="34" height="26" fill="#fff" stroke="#333"/>
+<rect x="1538" y="309" width="34" height="26" fill="#fff" stroke="#333"/>
+<text x="1325" y="327" class="n" text-anchor="middle" fill="#111">3</text>
+<text x="1555" y="327" class="n" text-anchor="middle" fill="#111">14</text>
+<text x="1352" y="327" class="sm" text-anchor="start" fill="#111">pin 3</text>
+<text x="1528" y="327" class="sm" text-anchor="end" fill="#111">pin 14</text>
+<rect x="1308" y="365" width="34" height="26" fill="#fff" stroke="#333"/>
+<rect x="1538" y="365" width="34" height="26" fill="#fff" stroke="#333"/>
+<text x="1325" y="383" class="n" text-anchor="middle" fill="#111">4</text>
+<text x="1555" y="383" class="n" text-anchor="middle" fill="#111">13</text>
+<text x="1352" y="383" class="sm" text-anchor="start" fill="#111">pin 4</text>
+<text x="1528" y="383" class="sm" text-anchor="end" fill="#111">pin 13</text>
+<rect x="1308" y="421" width="34" height="26" fill="#fff" stroke="#333"/>
+<rect x="1538" y="421" width="34" height="26" fill="#fff" stroke="#333"/>
+<text x="1325" y="439" class="n" text-anchor="middle" fill="#111">5</text>
+<text x="1555" y="439" class="n" text-anchor="middle" fill="#111">12</text>
+<text x="1352" y="439" class="sm" text-anchor="start" fill="#111">pin 5</text>
+<text x="1528" y="439" class="sm" text-anchor="end" fill="#111">pin 12</text>
+<rect x="1308" y="477" width="34" height="26" fill="#fff" stroke="#333"/>
+<rect x="1538" y="477" width="34" height="26" fill="#fff" stroke="#333"/>
+<text x="1325" y="495" class="n" text-anchor="middle" fill="#111">6</text>
+<text x="1555" y="495" class="n" text-anchor="middle" fill="#111">11</text>
+<text x="1352" y="495" class="sm" text-anchor="start" fill="#111">pin 6</text>
+<text x="1528" y="495" class="sm" text-anchor="end" fill="#111">pin 11</text>
+<rect x="1308" y="533" width="34" height="26" fill="#fff" stroke="#333"/>
+<rect x="1538" y="533" width="34" height="26" fill="#fff" stroke="#333"/>
+<text x="1325" y="551" class="n" text-anchor="middle" fill="#111">7</text>
+<text x="1555" y="551" class="n" text-anchor="middle" fill="#111">10</text>
+<text x="1352" y="551" class="sm" text-anchor="start" fill="#111">pin 7</text>
+<text x="1528" y="551" class="sm" text-anchor="end" fill="#111">pin 10</text>
+<rect x="1308" y="589" width="34" height="26" fill="#fff" stroke="#333"/>
+<rect x="1538" y="589" width="34" height="26" fill="#fff" stroke="#333"/>
+<text x="1325" y="607" class="n" text-anchor="middle" fill="#111">8</text>
+<text x="1555" y="607" class="n" text-anchor="middle" fill="#111">9</text>
+<text x="1352" y="607" class="sm" text-anchor="start" fill="#111">pin 8</text>
+<text x="1528" y="607" class="sm" text-anchor="end" fill="#111">pin 9</text>
+<line x1="302" y1="178" x2="700" y2="178" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,178 708,178 714,169 726,187 738,169 750,187 756,178 764,178" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="164" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="178" x2="900" y2="178" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="178" x2="900" y2="210" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="210" x2="1308" y2="210" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="212" x2="700" y2="212" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,212 708,212 714,203 726,221 738,203 750,221 756,212 764,212" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="198" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="212" x2="900" y2="212" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="212" x2="900" y2="266" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="266" x2="1308" y2="266" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="246" x2="700" y2="246" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,246 708,246 714,237 726,255 738,237 750,255 756,246 764,246" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="232" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="246" x2="900" y2="246" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="246" x2="900" y2="322" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="322" x2="1308" y2="322" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="280" x2="700" y2="280" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,280 708,280 714,271 726,289 738,271 750,289 756,280 764,280" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="266" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="280" x2="900" y2="280" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="280" x2="900" y2="378" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="378" x2="1308" y2="378" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="314" x2="700" y2="314" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,314 708,314 714,305 726,323 738,305 750,323 756,314 764,314" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="300" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="314" x2="900" y2="314" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="314" x2="900" y2="434" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="434" x2="1308" y2="434" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="348" x2="700" y2="348" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,348 708,348 714,339 726,357 738,339 750,357 756,348 764,348" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="334" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="348" x2="900" y2="348" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="348" x2="900" y2="490" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="490" x2="1308" y2="490" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="382" x2="700" y2="382" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,382 708,382 714,373 726,391 738,373 750,391 756,382 764,382" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="368" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="382" x2="900" y2="382" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="382" x2="900" y2="546" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="546" x2="1308" y2="546" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="416" x2="700" y2="416" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,416 708,416 714,407 726,425 738,407 750,425 756,416 764,416" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="402" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="416" x2="900" y2="416" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="416" x2="900" y2="602" stroke="#333" stroke-width="1.6"/>
+<line x1="900" y1="602" x2="1308" y2="602" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="678" x2="700" y2="678" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,678 708,678 714,669 726,687 738,669 750,687 756,678 764,678" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="664" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="678" x2="1630" y2="678" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="678" x2="1630" y2="210" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="210" x2="1572" y2="210" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="712" x2="700" y2="712" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,712 708,712 714,703 726,721 738,703 750,721 756,712 764,712" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="698" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="712" x2="1630" y2="712" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="712" x2="1630" y2="266" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="266" x2="1572" y2="266" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="746" x2="700" y2="746" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,746 708,746 714,737 726,755 738,737 750,755 756,746 764,746" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="732" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="746" x2="1630" y2="746" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="746" x2="1630" y2="322" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="322" x2="1572" y2="322" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="780" x2="700" y2="780" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,780 708,780 714,771 726,789 738,771 750,789 756,780 764,780" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="766" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="780" x2="1630" y2="780" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="780" x2="1630" y2="378" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="378" x2="1572" y2="378" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="814" x2="700" y2="814" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,814 708,814 714,805 726,823 738,805 750,823 756,814 764,814" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="800" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="814" x2="1630" y2="814" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="814" x2="1630" y2="434" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="434" x2="1572" y2="434" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="848" x2="700" y2="848" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,848 708,848 714,839 726,857 738,839 750,857 756,848 764,848" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="834" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="848" x2="1630" y2="848" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="848" x2="1630" y2="490" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="490" x2="1572" y2="490" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="882" x2="700" y2="882" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,882 708,882 714,873 726,891 738,873 750,891 756,882 764,882" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="868" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="882" x2="1630" y2="882" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="882" x2="1630" y2="546" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="546" x2="1572" y2="546" stroke="#333" stroke-width="1.6"/>
+<line x1="302" y1="916" x2="700" y2="916" stroke="#333" stroke-width="1.6"/>
+<polyline points="700,916 708,916 714,907 726,925 738,907 750,925 756,916 764,916" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="732" y="902" class="sm" text-anchor="middle" fill="#555">330</text>
+<line x1="764" y1="916" x2="1630" y2="916" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="916" x2="1630" y2="602" stroke="#333" stroke-width="1.6"/>
+<line x1="1630" y1="602" x2="1572" y2="602" stroke="#333" stroke-width="1.6"/>
+<line x1="80" y1="438" x2="80" y2="500" stroke="#333" stroke-width="1.6"/>
+<line x1="80" y1="500" x2="16" y2="500" stroke="#333" stroke-width="1.6"/>
+<line x1="16" y1="500" x2="16" y2="1200" stroke="#333" stroke-width="1.6"/>
+<text x="92" y="494" class="mono" text-anchor="start" fill="#111">U1 PC6</text>
+<line x1="16" y1="1200" x2="700" y2="1200" stroke="#2471a3" stroke-width="2.2"/>
+<circle cx="16" cy="1200" r="4.5" fill="#2471a3"/>
+<text x="360" y="1188" class="sm" text-anchor="middle" fill="#2471a3">BUS — one wire, half-duplex</text>
+<line x1="80" y1="938" x2="80" y2="1030" stroke="#333" stroke-width="1.6"/>
+<text x="92" y="990" class="mono" text-anchor="start" fill="#111">U2 PC6</text>
+<line x1="80" y1="1030" x2="300" y2="1030" stroke="#333" stroke-width="1.6"/>
+<polyline points="300,1030 308,1030 314,1021 326,1039 338,1021 350,1039 356,1030 364,1030" fill="none" stroke="#333" stroke-width="1.8"/>
+<text x="332" y="1016" class="sm" text-anchor="middle" fill="#555">1k in U2&#x27;s leg</text>
+<line x1="364" y1="1030" x2="700" y2="1030" stroke="#333" stroke-width="1.6"/>
+<line x1="700" y1="1030" x2="700" y2="1200" stroke="#333" stroke-width="1.6"/>
+<circle cx="700" cy="1200" r="4.5" fill="#2471a3"/>
+<line x1="200" y1="938" x2="200" y2="960" stroke="#333" stroke-width="1.6"/>
+<line x1="200" y1="960" x2="880" y2="960" stroke="#333" stroke-width="1.6"/>
+<line x1="880" y1="960" x2="880" y2="990" stroke="#333" stroke-width="1.6"/>
+<line x1="864" y1="990" x2="896" y2="990" stroke="#333" stroke-width="2.4"/>
+<line x1="880" y1="1002" x2="880" y2="1018" stroke="#333" stroke-width="1.6"/>
+<line x1="867.0" y1="1018" x2="893.0" y2="1018" stroke="#333" stroke-width="2.2"/>
+<line x1="872.0" y1="1025" x2="888.0" y2="1025" stroke="#333" stroke-width="2.2"/>
+<line x1="877.0" y1="1032" x2="883.0" y2="1032" stroke="#333" stroke-width="2.2"/>
+<text x="880" y="1072" class="n" text-anchor="middle" fill="#111">BUTTON to GND — U2 PC1</text>
+<text x="880" y="1092" class="sm" text-anchor="middle" fill="#555">(internal pull-up; press = run scan)</text>
+<rect x="1080" y="945" width="520" height="230" fill="#eef5ee" stroke="#333" stroke-width="1.6" rx="6"/>
+<text x="1340" y="973" class="h" text-anchor="middle" fill="#111">WCH-LinkE</text>
+<text x="1098" y="1007" class="mono" text-anchor="start" fill="#111">LinkE SWIO</text>
+<text x="1258" y="1007" class="sm" text-anchor="start" fill="#111">-&gt; MASTER PD1 (flash master + print stream)</text>
+<text x="1098" y="1039" class="mono" text-anchor="start" fill="#111">LinkE 5V/GND</text>
+<text x="1258" y="1039" class="sm" text-anchor="start" fill="#111">-&gt; board 5 V rail and GND (powers the POC)</text>
+<text x="1098" y="1081" class="sm" text-anchor="start" fill="#111">Report = master&#x27;s SWIO printf (ch32fun debug print), read with</text>
+<text x="1098" y="1101" class="sm" text-anchor="start" fill="#111">minichlink -T. The slave never prints; it only answers the master</text>
+<text x="1098" y="1121" class="sm" text-anchor="start" fill="#111">on the PC6 bus, and the master relays its status.</text>
+<text x="1098" y="1149" class="sm" text-anchor="start" fill="#111">Flashing the slave: move SWIO to the slave&#x27;s PD1, flash, then</text>
+<text x="1098" y="1169" class="sm" text-anchor="start" fill="#111">move it back to the master. Slave PD1 is unconnected at runtime.</text>
+<text x="40" y="1265" class="n" text-anchor="start" fill="#111">Power: both chips VDD (pin 9) -&gt; 5 V, VSS (pin 7) -&gt; GND, 100 nF across each. PD7/NRST: leave unconnected.</text>
+<text x="40" y="1310" class="sm" text-anchor="start" fill="#555">Not fitted in this POC: the 9 power MOSFETs + gate resistors, the OLED (U1 PC1/PC2 unconnected), and all gate outputs</text>
+<text x="40" y="1332" class="sm" text-anchor="start" fill="#555">(U1 PC0/PC3/PC5/PD0, U2 PC0/PC2/PC3/PC5/PD0) stay unconnected. The PTC may sit in the 5 V feed if you want it.</text>
+<text x="40" y="1354" class="sm" text-anchor="start" fill="#555">POC detects, unpowered only: GND pin, VCC pin, NC pins, diode fingerprint. Input/output needs the powered stage — later.</text>
+</svg>

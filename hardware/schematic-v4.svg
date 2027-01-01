@@ -1,0 +1,531 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3400" height="3200" viewBox="0 0 3400 3200">
+<rect x="0" y="0" width="3400" height="3200" rx="0" fill="white" stroke="white" stroke-width="0"/>
+<text x="40" y="58" font-family="DejaVu Sans Mono, monospace" font-size="40" fill="#111111" text-anchor="start" font-weight="bold">Digital Logic IC Tester — Lite-16 (PLAN-V4)</text>
+<text x="40" y="100" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#666666" text-anchor="start">2 × CH32V003F4P6 · 16 resistor channels (330 Ω, every contact ADC-readable) · 9-MOSFET power matrix · DIP-16 ZIF · standalone, OLED-only · Source: hardware/pinmap-v4.csv</text>
+<rect x="40" y="130" width="1460" height="330" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<text x="60" y="168" font-family="DejaVu Sans Mono, monospace" font-size="21" fill="#111111" text-anchor="start" font-weight="bold">DISPLAY + PROGRAMMING</text>
+<rect x="70" y="195" width="660" height="118" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<text x="88" y="228" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start" font-weight="bold">J4 · OLED — SSD1306 module (I2C)</text>
+<text x="88" y="258" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">GND · +5V · SCL ← U1 PC2 (pin 12) · SDA ← U1 PC1 (pin 11)</text>
+<text x="88" y="286" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="start">on-module pull-ups assumed · R20/R21 4.7 kΩ = DNP footprints</text>
+<text x="770" y="232" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start" font-weight="bold">OLED is the only display.</text>
+<text x="770" y="262" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="start">Standalone unit — the test library</text>
+<text x="770" y="290" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="start">lives in MCU flash. No PC needed.</text>
+<rect x="70" y="340" width="660" height="92" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<text x="88" y="374" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start" font-weight="bold">J2 · PROG-MAIN</text>
+<text x="88" y="404" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">SWIO ← U1 PD1 (pin 18) · GND · +5V · WCH-Link</text>
+<rect x="770" y="340" width="660" height="92" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<text x="788" y="374" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start" font-weight="bold">J3 · PROG-SLAVE</text>
+<text x="788" y="404" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">SWIO ← U2 PD1 (pin 18) · GND · +5V · WCH-Link</text>
+<rect x="1560" y="130" width="1800" height="330" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<text x="1580" y="168" font-family="DejaVu Sans Mono, monospace" font-size="21" fill="#111111" text-anchor="start" font-weight="bold">POWER</text>
+<rect x="1600" y="205" width="220" height="100" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<text x="1710" y="248" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="middle" font-weight="bold">J6</text>
+<text x="1710" y="278" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="middle">USB 5V IN</text>
+<line x1="1820" y1="255" x2="1900" y2="255" stroke="#111111" stroke-width="2.5"/>
+<polyline points="1900,255 1913.3333333333333,245 1926.6666666666667,265 1940.0,245 1953.3333333333333,265 1966.6666666666667,245 1980.0,265 1993.3333333333333,245 2006.6666666666667,265 2020.0,245 2033.3333333333333,265 2046.6666666666667,245 2060,255" fill="none" stroke="#111111" stroke-width="2.5"/>
+<text x="1980" y="232" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#666666" text-anchor="middle">F1 · PTC 500 mA hold</text>
+<text x="1980" y="292" font-family="DejaVu Sans Mono, monospace" font-size="12.5" fill="#666666" text-anchor="middle">1206L050 (example)</text>
+<line x1="2060" y1="255" x2="2200" y2="255" stroke="#111111" stroke-width="2.5"/>
+<circle cx="2200" cy="255" r="5" fill="#dc2626"/>
+<line x1="2200" y1="255" x2="3300" y2="255" stroke="#dc2626" stroke-width="4"/>
+<text x="2214" y="240" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#dc2626" text-anchor="start" font-weight="bold">DUT_VCC = +5V rail</text>
+<line x1="2450" y1="255" x2="2450" y2="281" stroke="#111111" stroke-width="2.5"/>
+<line x1="2424" y1="281" x2="2476" y2="281" stroke="#111111" stroke-width="3"/>
+<line x1="2424" y1="293" x2="2476" y2="293" stroke="#111111" stroke-width="3"/>
+<line x1="2450" y1="293" x2="2450" y2="307" stroke="#111111" stroke-width="2.5"/>
+<line x1="2450" y1="307" x2="2450" y2="323" stroke="#111111" stroke-width="2.5"/>
+<line x1="2434" y1="323" x2="2466" y2="323" stroke="#111111" stroke-width="2.5"/>
+<line x1="2440" y1="331" x2="2460" y2="331" stroke="#111111" stroke-width="2.5"/>
+<line x1="2446" y1="339" x2="2454" y2="339" stroke="#111111" stroke-width="2.5"/>
+<text x="2488" y="293" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">C1 · 10 µF bulk</text>
+<line x1="2750" y1="255" x2="2750" y2="281" stroke="#111111" stroke-width="2.5"/>
+<line x1="2724" y1="281" x2="2776" y2="281" stroke="#111111" stroke-width="3"/>
+<line x1="2724" y1="293" x2="2776" y2="293" stroke="#111111" stroke-width="3"/>
+<line x1="2750" y1="293" x2="2750" y2="307" stroke="#111111" stroke-width="2.5"/>
+<line x1="2750" y1="307" x2="2750" y2="323" stroke="#111111" stroke-width="2.5"/>
+<line x1="2734" y1="323" x2="2766" y2="323" stroke="#111111" stroke-width="2.5"/>
+<line x1="2740" y1="331" x2="2760" y2="331" stroke="#111111" stroke-width="2.5"/>
+<line x1="2746" y1="339" x2="2754" y2="339" stroke="#111111" stroke-width="2.5"/>
+<text x="2788" y="293" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">C6 · 100 nF</text>
+<text x="1580" y="372" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="start">Rail feeds: U1 VDD · U2 VDD · every CJ2301 source · OLED (J4) · programming headers J2/J3.</text>
+<text x="1580" y="402" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="start">Each MCU has its own 100 nF at VDD (C4 on U1, C5 on U2 — shown in the MCU boxes).</text>
+<text x="1580" y="432" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="start">No current-limiter IC: F1 is the hard backstop; the pre-power scan is the primary protection.</text>
+<rect x="40" y="500" width="780" height="1020" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<rect x="40" y="500" width="780" height="52" rx="0" fill="#f4f4f5" stroke="#111111" stroke-width="2.5"/>
+<text x="56" y="536" font-family="DejaVu Sans Mono, monospace" font-size="22" fill="#111111" text-anchor="start" font-weight="bold">U1 · MAIN — CH32V003F4P6</text>
+<text x="56" y="580" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#666666" text-anchor="start">contacts 1–8 · left column B1–B8 · every channel on an ADC pin</text>
+<text x="56" y="606" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#666666" text-anchor="start">VDD (pin 9) ← +5V · VSS (pin 7) → GND · C4 100 nF decoupling at VDD</text>
+<line x1="200" y1="460" x2="200" y2="500" stroke="#111111" stroke-width="2.5"/>
+<polygon points="200,460 194.0,472 206.0,472" fill="#111111"/>
+<text x="212" y="492" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="start">PC1 · SDA ↑ J4</text>
+<line x1="330" y1="460" x2="330" y2="500" stroke="#111111" stroke-width="2.5"/>
+<polygon points="330,460 324.0,472 336.0,472" fill="#111111"/>
+<text x="342" y="492" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="start">PC2 · SCL ↑ J4</text>
+<line x1="560" y1="460" x2="560" y2="500" stroke="#111111" stroke-width="2.5"/>
+<polygon points="560,460 554.0,472 566.0,472" fill="#111111"/>
+<text x="572" y="492" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="start">PD1 · SWIO ↑ J2</text>
+<rect x="1500" y="500" width="400" height="1020" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<rect x="1500" y="500" width="400" height="52" rx="0" fill="#f4f4f5" stroke="#111111" stroke-width="2.5"/>
+<path d="M 1645 500 A 55 24 0 0 0 1755 500" fill="white" stroke="#111111" stroke-width="2.5"/>
+<text x="1700" y="536" font-family="DejaVu Sans Mono, monospace" font-size="21" fill="#111111" text-anchor="middle" font-weight="bold">J1 · DIP-16 ZIF</text>
+<text x="1700" y="580" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">part pin 1 at B1 (top-left)</text>
+<text x="1700" y="604" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">B = left column · T = right column</text>
+<rect x="2580" y="500" width="780" height="1020" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<rect x="2580" y="500" width="780" height="52" rx="0" fill="#f4f4f5" stroke="#111111" stroke-width="2.5"/>
+<text x="2596" y="536" font-family="DejaVu Sans Mono, monospace" font-size="22" fill="#111111" text-anchor="start" font-weight="bold">U2 · SLAVE — CH32V003F4P6</text>
+<text x="2596" y="580" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#666666" text-anchor="start">contacts 9–16 · right column T8–T1 · every channel on an ADC pin</text>
+<text x="2596" y="606" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#666666" text-anchor="start">VDD (pin 9) ← +5V · VSS (pin 7) → GND · C5 100 nF decoupling at VDD</text>
+<line x1="3360" y1="1420" x2="3386" y2="1420" stroke="#111111" stroke-width="2.5"/>
+<polygon points="3398,1420 3386,1414.0 3386,1426.0" fill="#111111"/>
+<text x="3348" y="1410" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="end">PD1 · SWIO → J3</text>
+<text x="800" y="650" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="end">C1 · PD4 · pin 1 · ADC A7</text>
+<line x1="820" y1="644" x2="1090" y2="644" stroke="#2563eb" stroke-width="2.5"/>
+<polyline points="1090,644 1100.0,634 1110.0,654 1120.0,634 1130.0,654 1140.0,634 1150.0,654 1160.0,634 1170.0,654 1180.0,634 1190.0,654 1200.0,634 1210,644" fill="none" stroke="#2563eb" stroke-width="2.5"/>
+<text x="1150" y="628" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R1 · 330 Ω</text>
+<line x1="1210" y1="644" x2="1500" y2="644" stroke="#2563eb" stroke-width="2.5"/>
+<circle cx="1500" cy="644" r="5" fill="#dc2626"/>
+<text x="1522" y="651" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="start" font-weight="bold">1</text>
+<text x="1560" y="651" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="start">B1</text>
+<text x="1522" y="676" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#dc2626" text-anchor="start">VCC · Q1</text>
+<text x="800" y="738" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="end">C2 · PD3 · pin 20 · ADC A4</text>
+<line x1="820" y1="732" x2="1090" y2="732" stroke="#2563eb" stroke-width="2.5"/>
+<polyline points="1090,732 1100.0,722 1110.0,742 1120.0,722 1130.0,742 1140.0,722 1150.0,742 1160.0,722 1170.0,742 1180.0,722 1190.0,742 1200.0,722 1210,732" fill="none" stroke="#2563eb" stroke-width="2.5"/>
+<text x="1150" y="716" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R2 · 330 Ω</text>
+<line x1="1210" y1="732" x2="1500" y2="732" stroke="#2563eb" stroke-width="2.5"/>
+<circle cx="1500" cy="732" r="5" fill="#2563eb"/>
+<text x="1522" y="739" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="start" font-weight="bold">2</text>
+<text x="1560" y="739" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="start">B2</text>
+<text x="800" y="826" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="end">C3 · PD5 · pin 2 · ADC A5</text>
+<line x1="820" y1="820" x2="1090" y2="820" stroke="#2563eb" stroke-width="2.5"/>
+<polyline points="1090,820 1100.0,810 1110.0,830 1120.0,810 1130.0,830 1140.0,810 1150.0,830 1160.0,810 1170.0,830 1180.0,810 1190.0,830 1200.0,810 1210,820" fill="none" stroke="#2563eb" stroke-width="2.5"/>
+<text x="1150" y="804" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R3 · 330 Ω</text>
+<line x1="1210" y1="820" x2="1500" y2="820" stroke="#2563eb" stroke-width="2.5"/>
+<circle cx="1500" cy="820" r="5" fill="#2563eb"/>
+<text x="1522" y="827" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="start" font-weight="bold">3</text>
+<text x="1560" y="827" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="start">B3</text>
+<text x="800" y="914" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="end">C4 · PD2 · pin 19 · ADC A3</text>
+<line x1="820" y1="908" x2="1090" y2="908" stroke="#2563eb" stroke-width="2.5"/>
+<polyline points="1090,908 1100.0,898 1110.0,918 1120.0,898 1130.0,918 1140.0,898 1150.0,918 1160.0,898 1170.0,918 1180.0,898 1190.0,918 1200.0,898 1210,908" fill="none" stroke="#2563eb" stroke-width="2.5"/>
+<text x="1150" y="892" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R4 · 330 Ω</text>
+<line x1="1210" y1="908" x2="1500" y2="908" stroke="#2563eb" stroke-width="2.5"/>
+<circle cx="1500" cy="908" r="5" fill="#dc2626"/>
+<text x="1522" y="915" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="start" font-weight="bold">4</text>
+<text x="1560" y="915" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="start">B4</text>
+<text x="1522" y="940" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#dc2626" text-anchor="start">VCC · Q2</text>
+<text x="1522" y="962" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#111111" text-anchor="start">GND · Q3</text>
+<text x="800" y="1002" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="end">C5 · PD6 · pin 3 · ADC A6</text>
+<line x1="820" y1="996" x2="1090" y2="996" stroke="#2563eb" stroke-width="2.5"/>
+<polyline points="1090,996 1100.0,986 1110.0,1006 1120.0,986 1130.0,1006 1140.0,986 1150.0,1006 1160.0,986 1170.0,1006 1180.0,986 1190.0,1006 1200.0,986 1210,996" fill="none" stroke="#2563eb" stroke-width="2.5"/>
+<text x="1150" y="980" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R5 · 330 Ω</text>
+<line x1="1210" y1="996" x2="1500" y2="996" stroke="#2563eb" stroke-width="2.5"/>
+<circle cx="1500" cy="996" r="5" fill="#dc2626"/>
+<text x="1522" y="1003" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="start" font-weight="bold">5</text>
+<text x="1560" y="1003" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="start">B5</text>
+<text x="1522" y="1028" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#dc2626" text-anchor="start">VCC · Q4</text>
+<text x="800" y="1090" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="end">C6 · PA1 · pin 5 · ADC A1</text>
+<line x1="820" y1="1084" x2="1090" y2="1084" stroke="#2563eb" stroke-width="2.5"/>
+<polyline points="1090,1084 1100.0,1074 1110.0,1094 1120.0,1074 1130.0,1094 1140.0,1074 1150.0,1094 1160.0,1074 1170.0,1094 1180.0,1074 1190.0,1094 1200.0,1074 1210,1084" fill="none" stroke="#2563eb" stroke-width="2.5"/>
+<text x="1150" y="1068" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R6 · 330 Ω</text>
+<line x1="1210" y1="1084" x2="1500" y2="1084" stroke="#2563eb" stroke-width="2.5"/>
+<circle cx="1500" cy="1084" r="5" fill="#2563eb"/>
+<text x="1522" y="1091" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="start" font-weight="bold">6</text>
+<text x="1560" y="1091" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="start">B6</text>
+<text x="800" y="1178" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="end">C7 · PA2 · pin 6 · ADC A0</text>
+<line x1="820" y1="1172" x2="1090" y2="1172" stroke="#2563eb" stroke-width="2.5"/>
+<polyline points="1090,1172 1100.0,1162 1110.0,1182 1120.0,1162 1130.0,1182 1140.0,1162 1150.0,1182 1160.0,1162 1170.0,1182 1180.0,1162 1190.0,1182 1200.0,1162 1210,1172" fill="none" stroke="#2563eb" stroke-width="2.5"/>
+<text x="1150" y="1156" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R7 · 330 Ω</text>
+<line x1="1210" y1="1172" x2="1500" y2="1172" stroke="#2563eb" stroke-width="2.5"/>
+<circle cx="1500" cy="1172" r="5" fill="#111111"/>
+<text x="1522" y="1179" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="start" font-weight="bold">7</text>
+<text x="1560" y="1179" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="start">B7</text>
+<text x="1522" y="1204" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#111111" text-anchor="start">GND · Q5</text>
+<text x="800" y="1266" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="end">C8 · PC4 · pin 14 · ADC A2</text>
+<line x1="820" y1="1260" x2="1090" y2="1260" stroke="#2563eb" stroke-width="2.5"/>
+<polyline points="1090,1260 1100.0,1250 1110.0,1270 1120.0,1250 1130.0,1270 1140.0,1250 1150.0,1270 1160.0,1250 1170.0,1270 1180.0,1250 1190.0,1270 1200.0,1250 1210,1260" fill="none" stroke="#2563eb" stroke-width="2.5"/>
+<text x="1150" y="1244" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R8 · 330 Ω</text>
+<line x1="1210" y1="1260" x2="1500" y2="1260" stroke="#2563eb" stroke-width="2.5"/>
+<circle cx="1500" cy="1260" r="5" fill="#111111"/>
+<text x="1522" y="1267" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="start" font-weight="bold">8</text>
+<text x="1560" y="1267" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="start">B8</text>
+<text x="1522" y="1292" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#111111" text-anchor="start">GND · Q6</text>
+<circle cx="1900" cy="644" r="5" fill="#dc2626"/>
+<text x="1878" y="651" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="end" font-weight="bold">16</text>
+<text x="1840" y="651" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="end">T1</text>
+<text x="1878" y="676" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#dc2626" text-anchor="end">VCC · Q9</text>
+<line x1="1900" y1="644" x2="2190" y2="644" stroke="#059669" stroke-width="2.5"/>
+<polyline points="2190,644 2200.0,634 2210.0,654 2220.0,634 2230.0,654 2240.0,634 2250.0,654 2260.0,634 2270.0,654 2280.0,634 2290.0,654 2300.0,634 2310,644" fill="none" stroke="#059669" stroke-width="2.5"/>
+<text x="2250" y="628" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R16 · 330 Ω</text>
+<line x1="2310" y1="644" x2="2580" y2="644" stroke="#059669" stroke-width="2.5"/>
+<text x="2600" y="650" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start">C16 · PD4 · pin 1 · ADC A7</text>
+<circle cx="1900" cy="732" r="5" fill="#059669"/>
+<text x="1878" y="739" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="end" font-weight="bold">15</text>
+<text x="1840" y="739" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="end">T2</text>
+<line x1="1900" y1="732" x2="2190" y2="732" stroke="#059669" stroke-width="2.5"/>
+<polyline points="2190,732 2200.0,722 2210.0,742 2220.0,722 2230.0,742 2240.0,722 2250.0,742 2260.0,722 2270.0,742 2280.0,722 2290.0,742 2300.0,722 2310,732" fill="none" stroke="#059669" stroke-width="2.5"/>
+<text x="2250" y="716" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R15 · 330 Ω</text>
+<line x1="2310" y1="732" x2="2580" y2="732" stroke="#059669" stroke-width="2.5"/>
+<text x="2600" y="738" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start">C15 · PD3 · pin 20 · ADC A4</text>
+<circle cx="1900" cy="820" r="5" fill="#059669"/>
+<text x="1878" y="827" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="end" font-weight="bold">14</text>
+<text x="1840" y="827" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="end">T3</text>
+<line x1="1900" y1="820" x2="2190" y2="820" stroke="#059669" stroke-width="2.5"/>
+<polyline points="2190,820 2200.0,810 2210.0,830 2220.0,810 2230.0,830 2240.0,810 2250.0,830 2260.0,810 2270.0,830 2280.0,810 2290.0,830 2300.0,810 2310,820" fill="none" stroke="#059669" stroke-width="2.5"/>
+<text x="2250" y="804" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R14 · 330 Ω</text>
+<line x1="2310" y1="820" x2="2580" y2="820" stroke="#059669" stroke-width="2.5"/>
+<text x="2600" y="826" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start">C14 · PD5 · pin 2 · ADC A5</text>
+<circle cx="1900" cy="908" r="5" fill="#111111"/>
+<text x="1878" y="915" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="end" font-weight="bold">13</text>
+<text x="1840" y="915" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="end">T4</text>
+<text x="1878" y="940" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#111111" text-anchor="end">GND · Q8</text>
+<line x1="1900" y1="908" x2="2190" y2="908" stroke="#059669" stroke-width="2.5"/>
+<polyline points="2190,908 2200.0,898 2210.0,918 2220.0,898 2230.0,918 2240.0,898 2250.0,918 2260.0,898 2270.0,918 2280.0,898 2290.0,918 2300.0,898 2310,908" fill="none" stroke="#059669" stroke-width="2.5"/>
+<text x="2250" y="892" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R13 · 330 Ω</text>
+<line x1="2310" y1="908" x2="2580" y2="908" stroke="#059669" stroke-width="2.5"/>
+<text x="2600" y="914" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start">C13 · PD2 · pin 19 · ADC A3</text>
+<circle cx="1900" cy="996" r="5" fill="#111111"/>
+<text x="1878" y="1003" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="end" font-weight="bold">12</text>
+<text x="1840" y="1003" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="end">T5</text>
+<text x="1878" y="1028" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#111111" text-anchor="end">GND · Q7</text>
+<line x1="1900" y1="996" x2="2190" y2="996" stroke="#059669" stroke-width="2.5"/>
+<polyline points="2190,996 2200.0,986 2210.0,1006 2220.0,986 2230.0,1006 2240.0,986 2250.0,1006 2260.0,986 2270.0,1006 2280.0,986 2290.0,1006 2300.0,986 2310,996" fill="none" stroke="#059669" stroke-width="2.5"/>
+<text x="2250" y="980" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R12 · 330 Ω</text>
+<line x1="2310" y1="996" x2="2580" y2="996" stroke="#059669" stroke-width="2.5"/>
+<text x="2600" y="1002" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start">C12 · PD6 · pin 3 · ADC A6</text>
+<circle cx="1900" cy="1084" r="5" fill="#059669"/>
+<text x="1878" y="1091" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="end" font-weight="bold">11</text>
+<text x="1840" y="1091" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="end">T6</text>
+<line x1="1900" y1="1084" x2="2190" y2="1084" stroke="#059669" stroke-width="2.5"/>
+<polyline points="2190,1084 2200.0,1074 2210.0,1094 2220.0,1074 2230.0,1094 2240.0,1074 2250.0,1094 2260.0,1074 2270.0,1094 2280.0,1074 2290.0,1094 2300.0,1074 2310,1084" fill="none" stroke="#059669" stroke-width="2.5"/>
+<text x="2250" y="1068" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R11 · 330 Ω</text>
+<line x1="2310" y1="1084" x2="2580" y2="1084" stroke="#059669" stroke-width="2.5"/>
+<text x="2600" y="1090" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start">C11 · PA1 · pin 5 · ADC A1</text>
+<circle cx="1900" cy="1172" r="5" fill="#059669"/>
+<text x="1878" y="1179" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="end" font-weight="bold">10</text>
+<text x="1840" y="1179" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="end">T7</text>
+<line x1="1900" y1="1172" x2="2190" y2="1172" stroke="#059669" stroke-width="2.5"/>
+<polyline points="2190,1172 2200.0,1162 2210.0,1182 2220.0,1162 2230.0,1182 2240.0,1162 2250.0,1182 2260.0,1162 2270.0,1182 2280.0,1162 2290.0,1182 2300.0,1162 2310,1172" fill="none" stroke="#059669" stroke-width="2.5"/>
+<text x="2250" y="1156" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R10 · 330 Ω</text>
+<line x1="2310" y1="1172" x2="2580" y2="1172" stroke="#059669" stroke-width="2.5"/>
+<text x="2600" y="1178" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start">C10 · PA2 · pin 6 · ADC A0</text>
+<circle cx="1900" cy="1260" r="5" fill="#059669"/>
+<text x="1878" y="1267" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="end" font-weight="bold">9</text>
+<text x="1840" y="1267" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="end">T8</text>
+<line x1="1900" y1="1260" x2="2190" y2="1260" stroke="#059669" stroke-width="2.5"/>
+<polyline points="2190,1260 2200.0,1250 2210.0,1270 2220.0,1250 2230.0,1270 2240.0,1250 2250.0,1270 2260.0,1250 2270.0,1270 2280.0,1250 2290.0,1270 2300.0,1250 2310,1260" fill="none" stroke="#059669" stroke-width="2.5"/>
+<text x="2250" y="1244" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="middle">R9 · 330 Ω</text>
+<line x1="2310" y1="1260" x2="2580" y2="1260" stroke="#059669" stroke-width="2.5"/>
+<text x="2600" y="1266" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start">C9 · PC4 · pin 14 · ADC A2</text>
+<line x1="340" y1="1330" x2="804" y2="1330" stroke="#666666" stroke-width="1.5"/>
+<text x="70" y="1396" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">PD7 · NRST (pin 4)</text>
+<line x1="70" y1="1438" x2="170" y2="1438" stroke="#111111" stroke-width="2.5"/>
+<circle cx="170" cy="1438" r="5" fill="#111111"/>
+<line x1="170" y1="1372" x2="170" y2="1438" stroke="#111111" stroke-width="2.5"/>
+<polyline points="170,1372 161,1369.1666666666667 179,1366.3333333333333 161,1363.5 179,1360.6666666666667 161,1357.8333333333333 179,1355.0 161,1352.1666666666667 179,1349.3333333333333 161,1346.5 179,1343.6666666666667 161,1340.8333333333333 170,1338" fill="none" stroke="#111111" stroke-width="2.5"/>
+<line x1="170" y1="1338" x2="170" y2="1330" stroke="#111111" stroke-width="2.5"/>
+<line x1="140" y1="1330" x2="200" y2="1330" stroke="#111111" stroke-width="3.5"/>
+<text x="210" y="1336" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#111111" text-anchor="start">+5V</text>
+<text x="186" y="1360" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="start">R18 · 10 kΩ</text>
+<line x1="170" y1="1438" x2="170" y2="1460" stroke="#111111" stroke-width="2.5"/>
+<line x1="146" y1="1460" x2="194" y2="1460" stroke="#111111" stroke-width="3"/>
+<line x1="146" y1="1468" x2="194" y2="1468" stroke="#111111" stroke-width="3"/>
+<line x1="170" y1="1468" x2="170" y2="1475" stroke="#111111" stroke-width="2.5"/>
+<line x1="170" y1="1475" x2="170" y2="1491" stroke="#111111" stroke-width="2.5"/>
+<line x1="154" y1="1491" x2="186" y2="1491" stroke="#111111" stroke-width="2.5"/>
+<line x1="160" y1="1499" x2="180" y2="1499" stroke="#111111" stroke-width="2.5"/>
+<line x1="166" y1="1507" x2="174" y2="1507" stroke="#111111" stroke-width="2.5"/>
+<text x="204" y="1466" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="start">C2 · 100 nF</text>
+<text x="340" y="1372" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start" font-weight="bold">GATE OUTPUTS ↓ to MOSFET matrix</text>
+<text x="340" y="1400" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">PC0 (pin 10) → Q1 · VCC C1</text>
+<text x="340" y="1426" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">PC5 (pin 15) → Q4 · VCC C5</text>
+<text x="340" y="1452" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">PD0 (pin 8)  → Q6 · GND C8</text>
+<text x="340" y="1478" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">PC3 (pin 13) → Q5 · GND C7</text>
+<line x1="2880" y1="1330" x2="3344" y2="1330" stroke="#666666" stroke-width="1.5"/>
+<text x="2610" y="1396" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">PD7 · NRST (pin 4)</text>
+<line x1="2610" y1="1438" x2="2710" y2="1438" stroke="#111111" stroke-width="2.5"/>
+<circle cx="2710" cy="1438" r="5" fill="#111111"/>
+<line x1="2710" y1="1372" x2="2710" y2="1438" stroke="#111111" stroke-width="2.5"/>
+<polyline points="2710,1372 2701,1369.1666666666667 2719,1366.3333333333333 2701,1363.5 2719,1360.6666666666667 2701,1357.8333333333333 2719,1355.0 2701,1352.1666666666667 2719,1349.3333333333333 2701,1346.5 2719,1343.6666666666667 2701,1340.8333333333333 2710,1338" fill="none" stroke="#111111" stroke-width="2.5"/>
+<line x1="2710" y1="1338" x2="2710" y2="1330" stroke="#111111" stroke-width="2.5"/>
+<line x1="2680" y1="1330" x2="2740" y2="1330" stroke="#111111" stroke-width="3.5"/>
+<text x="2750" y="1336" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#111111" text-anchor="start">+5V</text>
+<text x="2726" y="1360" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="start">R19 · 10 kΩ</text>
+<line x1="2710" y1="1438" x2="2710" y2="1460" stroke="#111111" stroke-width="2.5"/>
+<line x1="2686" y1="1460" x2="2734" y2="1460" stroke="#111111" stroke-width="3"/>
+<line x1="2686" y1="1468" x2="2734" y2="1468" stroke="#111111" stroke-width="3"/>
+<line x1="2710" y1="1468" x2="2710" y2="1475" stroke="#111111" stroke-width="2.5"/>
+<line x1="2710" y1="1475" x2="2710" y2="1491" stroke="#111111" stroke-width="2.5"/>
+<line x1="2694" y1="1491" x2="2726" y2="1491" stroke="#111111" stroke-width="2.5"/>
+<line x1="2700" y1="1499" x2="2720" y2="1499" stroke="#111111" stroke-width="2.5"/>
+<line x1="2706" y1="1507" x2="2714" y2="1507" stroke="#111111" stroke-width="2.5"/>
+<text x="2744" y="1466" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="start">C3 · 100 nF</text>
+<text x="2880" y="1372" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start" font-weight="bold">GATE OUTPUTS ↓ to MOSFET matrix</text>
+<text x="2880" y="1400" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">PC0 (pin 10) → Q9 · VCC C16</text>
+<text x="2880" y="1426" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">PD0 (pin 8)  → Q8 · GND C13</text>
+<text x="2880" y="1452" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">PC5 (pin 15) → Q7 · GND C12</text>
+<text x="2880" y="1478" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">PC2 (pin 12) → PWR4_GND · C4</text>
+<text x="2880" y="1504" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="start">PC3 (pin 13) → PWR4_VCC · C4</text>
+<rect x="40" y="1580" width="3320" height="320" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<text x="560" y="1618" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="start" font-weight="bold">SOFTWARE UART BUS — multidrop · PC6 = TX · PC7 = RX on both chips (bit-banged; no hardware UART used)</text>
+<text x="560" y="1650" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#666666" text-anchor="start">Slave TX joins through R17 1 kΩ and tri-states when idle · J5 is a dev console only — not needed for standalone use.</text>
+<line x1="700" y1="1720" x2="2700" y2="1720" stroke="#7c3aed" stroke-width="3"/>
+<line x1="700" y1="1780" x2="2700" y2="1780" stroke="#7c3aed" stroke-width="3"/>
+<text x="706" y="1706" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#7c3aed" text-anchor="start">BUS_TX</text>
+<text x="706" y="1818" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#7c3aed" text-anchor="start">BUS_RX</text>
+<line x1="300" y1="1520" x2="300" y2="1720" stroke="#7c3aed" stroke-width="2.5"/>
+<circle cx="300" cy="1720" r="5" fill="#7c3aed"/>
+<text x="314" y="1696" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#7c3aed" text-anchor="start">U1 PC6 · TX</text>
+<line x1="440" y1="1520" x2="440" y2="1780" stroke="#7c3aed" stroke-width="2.5"/>
+<circle cx="440" cy="1780" r="5" fill="#7c3aed"/>
+<text x="454" y="1696" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#7c3aed" text-anchor="start">U1 PC7 · RX</text>
+<rect x="1480" y="1812" width="440" height="80" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<text x="1700" y="1844" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="middle" font-weight="bold">J5 · DEBUG UART</text>
+<text x="1700" y="1872" font-family="DejaVu Sans Mono, monospace" font-size="12.5" fill="#111111" text-anchor="middle">TX · RX · GND · 5V TTL — dev console, optional</text>
+<line x1="1640" y1="1720" x2="1640" y2="1812" stroke="#7c3aed" stroke-width="2.5"/>
+<line x1="1780" y1="1780" x2="1780" y2="1812" stroke="#7c3aed" stroke-width="2.5"/>
+<circle cx="1780" cy="1780" r="5" fill="#7c3aed"/>
+<line x1="2980" y1="1520" x2="2980" y2="1580" stroke="#7c3aed" stroke-width="2.5"/>
+<polyline points="2980,1580 2971,1588.3333333333333 2989,1596.6666666666667 2971,1605.0 2989,1613.3333333333333 2971,1621.6666666666667 2989,1630.0 2971,1638.3333333333333 2989,1646.6666666666667 2971,1655.0 2989,1663.3333333333333 2971,1671.6666666666667 2980,1680" fill="none" stroke="#7c3aed" stroke-width="2.5"/>
+<line x1="2980" y1="1680" x2="2980" y2="1720" stroke="#7c3aed" stroke-width="2.5"/>
+<circle cx="2980" cy="1720" r="5" fill="#7c3aed"/>
+<text x="2994" y="1696" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#7c3aed" text-anchor="start">U2 PC6 · TX</text>
+<text x="2994" y="1640" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="start">R17 · 1 kΩ</text>
+<line x1="3110" y1="1520" x2="3110" y2="1780" stroke="#7c3aed" stroke-width="2.5"/>
+<circle cx="3110" cy="1780" r="5" fill="#7c3aed"/>
+<text x="3124" y="1696" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#7c3aed" text-anchor="start">U2 PC7 · RX</text>
+<line x1="3260" y1="1520" x2="3260" y2="1690" stroke="#111111" stroke-width="2.5"/>
+<circle cx="3260" cy="1706" r="16" fill="white" stroke="#111111" stroke-width="2.5"/>
+<line x1="3260" y1="1722" x2="3260" y2="1744" stroke="#111111" stroke-width="2.5"/>
+<line x1="3260" y1="1744" x2="3260" y2="1760" stroke="#111111" stroke-width="2.5"/>
+<line x1="3244" y1="1760" x2="3276" y2="1760" stroke="#111111" stroke-width="2.5"/>
+<line x1="3250" y1="1768" x2="3270" y2="1768" stroke="#111111" stroke-width="2.5"/>
+<line x1="3256" y1="1776" x2="3264" y2="1776" stroke="#111111" stroke-width="2.5"/>
+<text x="3260" y="1668" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="middle" font-weight="bold">SW1 · TEST button</text>
+<text x="3348" y="1830" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="end">← U2 PC1 (pin 11), internal pull-up</text>
+<text x="3348" y="1856" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="end">short press = TEST · long press = NEXT</text>
+<rect x="40" y="1960" width="3320" height="580" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<text x="60" y="1998" font-family="DejaVu Sans Mono, monospace" font-size="21" fill="#111111" text-anchor="start" font-weight="bold">POWER SWITCHING — MOSFET MATRIX (SOT-23: pin 1 = G, 2 = S, 3 = D)</text>
+<text x="180" y="2040" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#dc2626" text-anchor="start" font-weight="bold">VCC SWITCHES — CJ2301 P-channel · gate LOW = on</text>
+<text x="1660" y="2040" font-family="DejaVu Sans Mono, monospace" font-size="16" fill="#111111" text-anchor="start" font-weight="bold">GND SWITCHES — CJ2302 N-channel · gate HIGH = on</text>
+<line x1="180" y1="2080" x2="1470" y2="2080" stroke="#dc2626" stroke-width="3.5"/>
+<text x="1482" y="2085" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#dc2626" text-anchor="start" font-weight="bold">DUT_VCC</text>
+<line x1="1380" y1="2320" x2="3140" y2="2320" stroke="#111111" stroke-width="3.5"/>
+<text x="3152" y="2326" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="start" font-weight="bold">GND</text>
+<line x1="230" y1="2200" x2="280" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<line x1="280" y1="2176" x2="280" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="300" y1="2176" x2="300" y2="2191" stroke="#111111" stroke-width="2.5"/>
+<line x1="300" y1="2196" x2="300" y2="2204" stroke="#111111" stroke-width="2.5"/>
+<line x1="300" y1="2209" x2="300" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="300" y1="2130" x2="300" y2="2176" stroke="#111111" stroke-width="2.5"/>
+<line x1="300" y1="2224" x2="300" y2="2270" stroke="#111111" stroke-width="2.5"/>
+<polygon points="300,2166 293,2152 307,2152" fill="#111111"/>
+<line x1="300" y1="2080" x2="300" y2="2130" stroke="#dc2626" stroke-width="2.5"/>
+<circle cx="300" cy="2080" r="5" fill="#dc2626"/>
+<line x1="300" y1="2270" x2="300" y2="2320" stroke="#dc2626" stroke-width="2.5"/>
+<circle cx="300" cy="2320" r="5" fill="#dc2626"/>
+<line x1="230" y1="2200" x2="180" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<circle cx="180" cy="2200" r="5" fill="#111111"/>
+<polyline points="180,2080 171,2090.0 189,2100.0 171,2110.0 189,2120.0 171,2130.0 189,2140.0 171,2150.0 189,2160.0 171,2170.0 189,2180.0 171,2190.0 180,2200" fill="none" stroke="#111111" stroke-width="2.5"/>
+<circle cx="180" cy="2080" r="5" fill="#dc2626"/>
+<text x="164" y="2148" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="end">100 kΩ</text>
+<text x="150" y="2186" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="end">← U1 PC0</text>
+<text x="300" y="2358" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="middle" font-weight="bold">Q1 · CJ2301 (P-ch)</text>
+<text x="300" y="2384" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">drain → contact C1 (B1)</text>
+<line x1="560" y1="2200" x2="610" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<line x1="610" y1="2176" x2="610" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="630" y1="2176" x2="630" y2="2191" stroke="#111111" stroke-width="2.5"/>
+<line x1="630" y1="2196" x2="630" y2="2204" stroke="#111111" stroke-width="2.5"/>
+<line x1="630" y1="2209" x2="630" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="630" y1="2130" x2="630" y2="2176" stroke="#111111" stroke-width="2.5"/>
+<line x1="630" y1="2224" x2="630" y2="2270" stroke="#111111" stroke-width="2.5"/>
+<polygon points="630,2166 623,2152 637,2152" fill="#111111"/>
+<line x1="630" y1="2080" x2="630" y2="2130" stroke="#dc2626" stroke-width="2.5"/>
+<circle cx="630" cy="2080" r="5" fill="#dc2626"/>
+<line x1="630" y1="2270" x2="630" y2="2320" stroke="#dc2626" stroke-width="2.5"/>
+<circle cx="630" cy="2320" r="5" fill="#dc2626"/>
+<line x1="560" y1="2200" x2="510" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<circle cx="510" cy="2200" r="5" fill="#111111"/>
+<polyline points="510,2080 501,2090.0 519,2100.0 501,2110.0 519,2120.0 501,2130.0 519,2140.0 501,2150.0 519,2160.0 501,2170.0 519,2180.0 501,2190.0 510,2200" fill="none" stroke="#111111" stroke-width="2.5"/>
+<circle cx="510" cy="2080" r="5" fill="#dc2626"/>
+<text x="494" y="2148" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="end">100 kΩ</text>
+<text x="480" y="2186" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="end">← PWR4_VCC (U2 PC3)</text>
+<text x="630" y="2358" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="middle" font-weight="bold">Q2 · CJ2301 (P-ch)</text>
+<text x="630" y="2384" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">drain → contact C4 (B4)</text>
+<line x1="890" y1="2200" x2="940" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<line x1="940" y1="2176" x2="940" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="960" y1="2176" x2="960" y2="2191" stroke="#111111" stroke-width="2.5"/>
+<line x1="960" y1="2196" x2="960" y2="2204" stroke="#111111" stroke-width="2.5"/>
+<line x1="960" y1="2209" x2="960" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="960" y1="2130" x2="960" y2="2176" stroke="#111111" stroke-width="2.5"/>
+<line x1="960" y1="2224" x2="960" y2="2270" stroke="#111111" stroke-width="2.5"/>
+<polygon points="960,2166 953,2152 967,2152" fill="#111111"/>
+<line x1="960" y1="2080" x2="960" y2="2130" stroke="#dc2626" stroke-width="2.5"/>
+<circle cx="960" cy="2080" r="5" fill="#dc2626"/>
+<line x1="960" y1="2270" x2="960" y2="2320" stroke="#dc2626" stroke-width="2.5"/>
+<circle cx="960" cy="2320" r="5" fill="#dc2626"/>
+<line x1="890" y1="2200" x2="840" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<circle cx="840" cy="2200" r="5" fill="#111111"/>
+<polyline points="840,2080 831,2090.0 849,2100.0 831,2110.0 849,2120.0 831,2130.0 849,2140.0 831,2150.0 849,2160.0 831,2170.0 849,2180.0 831,2190.0 840,2200" fill="none" stroke="#111111" stroke-width="2.5"/>
+<circle cx="840" cy="2080" r="5" fill="#dc2626"/>
+<text x="824" y="2148" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="end">100 kΩ</text>
+<text x="810" y="2186" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="end">← U1 PC5</text>
+<text x="960" y="2358" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="middle" font-weight="bold">Q4 · CJ2301 (P-ch)</text>
+<text x="960" y="2384" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">drain → contact C5 (B5)</text>
+<line x1="1220" y1="2200" x2="1270" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<line x1="1270" y1="2176" x2="1270" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="1290" y1="2176" x2="1290" y2="2191" stroke="#111111" stroke-width="2.5"/>
+<line x1="1290" y1="2196" x2="1290" y2="2204" stroke="#111111" stroke-width="2.5"/>
+<line x1="1290" y1="2209" x2="1290" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="1290" y1="2130" x2="1290" y2="2176" stroke="#111111" stroke-width="2.5"/>
+<line x1="1290" y1="2224" x2="1290" y2="2270" stroke="#111111" stroke-width="2.5"/>
+<polygon points="1290,2166 1283,2152 1297,2152" fill="#111111"/>
+<line x1="1290" y1="2080" x2="1290" y2="2130" stroke="#dc2626" stroke-width="2.5"/>
+<circle cx="1290" cy="2080" r="5" fill="#dc2626"/>
+<line x1="1290" y1="2270" x2="1290" y2="2320" stroke="#dc2626" stroke-width="2.5"/>
+<circle cx="1290" cy="2320" r="5" fill="#dc2626"/>
+<line x1="1220" y1="2200" x2="1170" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<circle cx="1170" cy="2200" r="5" fill="#111111"/>
+<polyline points="1170,2080 1161,2090.0 1179,2100.0 1161,2110.0 1179,2120.0 1161,2130.0 1179,2140.0 1161,2150.0 1179,2160.0 1161,2170.0 1179,2180.0 1161,2190.0 1170,2200" fill="none" stroke="#111111" stroke-width="2.5"/>
+<circle cx="1170" cy="2080" r="5" fill="#dc2626"/>
+<text x="1154" y="2148" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="end">100 kΩ</text>
+<text x="1140" y="2186" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="end">← U2 PC0</text>
+<text x="1290" y="2358" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="middle" font-weight="bold">Q9 · CJ2301 (P-ch)</text>
+<text x="1290" y="2384" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">drain → contact C16 (T1)</text>
+<text x="312" y="2112" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#666666" text-anchor="start">S</text>
+<text x="312" y="2292" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#666666" text-anchor="start">D</text>
+<text x="196" y="2192" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#666666" text-anchor="start">G</text>
+<line x1="1710" y1="2200" x2="1760" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<line x1="1760" y1="2176" x2="1760" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="1780" y1="2176" x2="1780" y2="2191" stroke="#111111" stroke-width="2.5"/>
+<line x1="1780" y1="2196" x2="1780" y2="2204" stroke="#111111" stroke-width="2.5"/>
+<line x1="1780" y1="2209" x2="1780" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="1780" y1="2130" x2="1780" y2="2176" stroke="#111111" stroke-width="2.5"/>
+<line x1="1780" y1="2224" x2="1780" y2="2270" stroke="#111111" stroke-width="2.5"/>
+<polygon points="1780,2248 1773,2234 1787,2234" fill="#111111"/>
+<line x1="1780" y1="2130" x2="1780" y2="2080" stroke="#111111" stroke-width="2.5"/>
+<circle cx="1780" cy="2080" r="5" fill="#111111"/>
+<text x="1780" y="2066" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">contact C4 (B4)</text>
+<line x1="1780" y1="2270" x2="1780" y2="2320" stroke="#111111" stroke-width="2.5"/>
+<circle cx="1780" cy="2320" r="5" fill="#111111"/>
+<line x1="1710" y1="2200" x2="1660" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<circle cx="1660" cy="2200" r="5" fill="#111111"/>
+<polyline points="1660,2200 1651,2210.0 1669,2220.0 1651,2230.0 1669,2240.0 1651,2250.0 1669,2260.0 1651,2270.0 1669,2280.0 1651,2290.0 1669,2300.0 1651,2310.0 1660,2320" fill="none" stroke="#111111" stroke-width="2.5"/>
+<text x="1644" y="2256" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="end">100 kΩ</text>
+<text x="1630" y="2186" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="end">← PWR4_GND (U2 PC2)</text>
+<text x="1780" y="2358" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="middle" font-weight="bold">Q3 · CJ2302 (N-ch)</text>
+<text x="1780" y="2384" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">GND → C4 (B4)</text>
+<line x1="2020" y1="2200" x2="2070" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<line x1="2070" y1="2176" x2="2070" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="2090" y1="2176" x2="2090" y2="2191" stroke="#111111" stroke-width="2.5"/>
+<line x1="2090" y1="2196" x2="2090" y2="2204" stroke="#111111" stroke-width="2.5"/>
+<line x1="2090" y1="2209" x2="2090" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="2090" y1="2130" x2="2090" y2="2176" stroke="#111111" stroke-width="2.5"/>
+<line x1="2090" y1="2224" x2="2090" y2="2270" stroke="#111111" stroke-width="2.5"/>
+<polygon points="2090,2248 2083,2234 2097,2234" fill="#111111"/>
+<line x1="2090" y1="2130" x2="2090" y2="2080" stroke="#111111" stroke-width="2.5"/>
+<circle cx="2090" cy="2080" r="5" fill="#111111"/>
+<text x="2090" y="2066" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">contact C7 (B7)</text>
+<line x1="2090" y1="2270" x2="2090" y2="2320" stroke="#111111" stroke-width="2.5"/>
+<circle cx="2090" cy="2320" r="5" fill="#111111"/>
+<line x1="2020" y1="2200" x2="1970" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<circle cx="1970" cy="2200" r="5" fill="#111111"/>
+<polyline points="1970,2200 1961,2210.0 1979,2220.0 1961,2230.0 1979,2240.0 1961,2250.0 1979,2260.0 1961,2270.0 1979,2280.0 1961,2290.0 1979,2300.0 1961,2310.0 1970,2320" fill="none" stroke="#111111" stroke-width="2.5"/>
+<text x="1954" y="2256" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="end">100 kΩ</text>
+<text x="1940" y="2186" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="end">← (U1 PC3)</text>
+<text x="2090" y="2358" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="middle" font-weight="bold">Q5 · CJ2302 (N-ch)</text>
+<text x="2090" y="2384" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">GND → C7 (B7)</text>
+<line x1="2330" y1="2200" x2="2380" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<line x1="2380" y1="2176" x2="2380" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="2400" y1="2176" x2="2400" y2="2191" stroke="#111111" stroke-width="2.5"/>
+<line x1="2400" y1="2196" x2="2400" y2="2204" stroke="#111111" stroke-width="2.5"/>
+<line x1="2400" y1="2209" x2="2400" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="2400" y1="2130" x2="2400" y2="2176" stroke="#111111" stroke-width="2.5"/>
+<line x1="2400" y1="2224" x2="2400" y2="2270" stroke="#111111" stroke-width="2.5"/>
+<polygon points="2400,2248 2393,2234 2407,2234" fill="#111111"/>
+<line x1="2400" y1="2130" x2="2400" y2="2080" stroke="#111111" stroke-width="2.5"/>
+<circle cx="2400" cy="2080" r="5" fill="#111111"/>
+<text x="2400" y="2066" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">contact C8 (B8)</text>
+<line x1="2400" y1="2270" x2="2400" y2="2320" stroke="#111111" stroke-width="2.5"/>
+<circle cx="2400" cy="2320" r="5" fill="#111111"/>
+<line x1="2330" y1="2200" x2="2280" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<circle cx="2280" cy="2200" r="5" fill="#111111"/>
+<polyline points="2280,2200 2271,2210.0 2289,2220.0 2271,2230.0 2289,2240.0 2271,2250.0 2289,2260.0 2271,2270.0 2289,2280.0 2271,2290.0 2289,2300.0 2271,2310.0 2280,2320" fill="none" stroke="#111111" stroke-width="2.5"/>
+<text x="2264" y="2256" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="end">100 kΩ</text>
+<text x="2250" y="2186" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="end">← U1 PD0</text>
+<text x="2400" y="2358" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="middle" font-weight="bold">Q6 · CJ2302 (N-ch)</text>
+<text x="2400" y="2384" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">GND → C8 (B8)</text>
+<line x1="2640" y1="2200" x2="2690" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<line x1="2690" y1="2176" x2="2690" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="2710" y1="2176" x2="2710" y2="2191" stroke="#111111" stroke-width="2.5"/>
+<line x1="2710" y1="2196" x2="2710" y2="2204" stroke="#111111" stroke-width="2.5"/>
+<line x1="2710" y1="2209" x2="2710" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="2710" y1="2130" x2="2710" y2="2176" stroke="#111111" stroke-width="2.5"/>
+<line x1="2710" y1="2224" x2="2710" y2="2270" stroke="#111111" stroke-width="2.5"/>
+<polygon points="2710,2248 2703,2234 2717,2234" fill="#111111"/>
+<line x1="2710" y1="2130" x2="2710" y2="2080" stroke="#111111" stroke-width="2.5"/>
+<circle cx="2710" cy="2080" r="5" fill="#111111"/>
+<text x="2710" y="2066" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">contact C12 (T5)</text>
+<line x1="2710" y1="2270" x2="2710" y2="2320" stroke="#111111" stroke-width="2.5"/>
+<circle cx="2710" cy="2320" r="5" fill="#111111"/>
+<line x1="2640" y1="2200" x2="2590" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<circle cx="2590" cy="2200" r="5" fill="#111111"/>
+<polyline points="2590,2200 2581,2210.0 2599,2220.0 2581,2230.0 2599,2240.0 2581,2250.0 2599,2260.0 2581,2270.0 2599,2280.0 2581,2290.0 2599,2300.0 2581,2310.0 2590,2320" fill="none" stroke="#111111" stroke-width="2.5"/>
+<text x="2574" y="2256" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="end">100 kΩ</text>
+<text x="2560" y="2186" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="end">← U2 PC5</text>
+<text x="2710" y="2358" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="middle" font-weight="bold">Q7 · CJ2302 (N-ch)</text>
+<text x="2710" y="2384" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">GND → C12 (T5)</text>
+<line x1="2950" y1="2200" x2="3000" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<line x1="3000" y1="2176" x2="3000" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="3020" y1="2176" x2="3020" y2="2191" stroke="#111111" stroke-width="2.5"/>
+<line x1="3020" y1="2196" x2="3020" y2="2204" stroke="#111111" stroke-width="2.5"/>
+<line x1="3020" y1="2209" x2="3020" y2="2224" stroke="#111111" stroke-width="2.5"/>
+<line x1="3020" y1="2130" x2="3020" y2="2176" stroke="#111111" stroke-width="2.5"/>
+<line x1="3020" y1="2224" x2="3020" y2="2270" stroke="#111111" stroke-width="2.5"/>
+<polygon points="3020,2248 3013,2234 3027,2234" fill="#111111"/>
+<line x1="3020" y1="2130" x2="3020" y2="2080" stroke="#111111" stroke-width="2.5"/>
+<circle cx="3020" cy="2080" r="5" fill="#111111"/>
+<text x="3020" y="2066" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">contact C13 (T4)</text>
+<line x1="3020" y1="2270" x2="3020" y2="2320" stroke="#111111" stroke-width="2.5"/>
+<circle cx="3020" cy="2320" r="5" fill="#111111"/>
+<line x1="2950" y1="2200" x2="2900" y2="2200" stroke="#111111" stroke-width="2.5"/>
+<circle cx="2900" cy="2200" r="5" fill="#111111"/>
+<polyline points="2900,2200 2891,2210.0 2909,2220.0 2891,2230.0 2909,2240.0 2891,2250.0 2909,2260.0 2891,2270.0 2909,2280.0 2891,2290.0 2909,2300.0 2891,2310.0 2900,2320" fill="none" stroke="#111111" stroke-width="2.5"/>
+<text x="2884" y="2256" font-family="DejaVu Sans Mono, monospace" font-size="13" fill="#666666" text-anchor="end">100 kΩ</text>
+<text x="2870" y="2186" font-family="DejaVu Sans Mono, monospace" font-size="14.5" fill="#111111" text-anchor="end">← U2 PD0</text>
+<text x="3020" y="2358" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#111111" text-anchor="middle" font-weight="bold">Q8 · CJ2302 (N-ch)</text>
+<text x="3020" y="2384" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#111111" text-anchor="middle">GND → C13 (T4)</text>
+<text x="1792" y="2112" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#666666" text-anchor="start">D</text>
+<text x="1792" y="2292" font-family="DejaVu Sans Mono, monospace" font-size="14" fill="#666666" text-anchor="start">S</text>
+<text x="1700" y="2466" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="middle">Gate pulls: every CJ2301 gate pulls UP to DUT_VCC, every CJ2302 gate pulls DOWN to GND (100 kΩ each) — the whole matrix is OFF before firmware runs.</text>
+<text x="1700" y="2496" font-family="DejaVu Sans Mono, monospace" font-size="15" fill="#666666" text-anchor="middle">Contact 4 (Q2 + Q3, both gates on U2): PC3 LOW + PC2 LOW = VCC - PC3 HIGH + PC2 HIGH = GND - PC3 HIGH + PC2 LOW = OFF (the power-up state, set by the gate pulls) - PC3 LOW + PC2 HIGH is FORBIDDEN - the slave executor vetoes it and changes the role only through OFF (break-before-make).</text>
+<rect x="40" y="2600" width="1500" height="540" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<text x="60" y="2640" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="start" font-weight="bold">POWER CENSUS — B/T socket positions</text>
+<text x="60" y="2676" font-family="DejaVu Sans Mono, monospace" font-size="13.5" fill="#666666" text-anchor="start">B1–B8 = left column, top→bottom · T1–T8 = right column, top→bottom (T1 = contact 16)</text>
+<circle cx="72" cy="2718" r="5" fill="#dc2626"/>
+<text x="92" y="2725" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">VCC · CJ2301 P-ch:  B1 → Q1 · B4 → Q2 · B5 → Q4 · T1 → Q9</text>
+<circle cx="72" cy="2764" r="5" fill="#111111"/>
+<text x="92" y="2771" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">GND · CJ2302 N-ch:  B4 → Q3 · B7 → Q5 · B8 → Q6 · T5 → Q7 · T4 → Q8</text>
+<text x="60" y="2820" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">B4 is dual-role: VCC via Q2 (74x73 / 74x77), GND via Q3 (DIP-8 CD40107) — both gates on U2: PWR4_VCC (PC3), PWR4_GND (PC2).</text>
+<text x="60" y="2860" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">All other contacts (B2, B3, B6, T2, T3, T6, T7, T8) are data-only — no MOSFET.</text>
+<text x="60" y="2920" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#666666" text-anchor="start">Why so few? Under pin-1-aligned insertion every standard VCC lands on one of</text>
+<text x="60" y="2956" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#666666" text-anchor="start">four contacts, every standard GND on one of four — 9 power MOSFETs cover</text>
+<text x="60" y="2992" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#666666" text-anchor="start">the whole 74HC + 74LS + CD4000 DIP-16-and-smaller census.</text>
+<text x="60" y="3052" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#666666" text-anchor="start">Parts: 16 × 330 Ω (R1–R16) · 9 × 100 kΩ gate pulls · CJ2301/CJ2302 SOT-23.</text>
+<text x="60" y="3088" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#666666" text-anchor="start">Socket J1: DIP-16 ZIF, 0.3-inch body, parts inserted pin-1-aligned.</text>
+<rect x="1600" y="2600" width="1760" height="540" rx="0" fill="white" stroke="#111111" stroke-width="2.5"/>
+<text x="1620" y="2640" font-family="DejaVu Sans Mono, monospace" font-size="19" fill="#111111" text-anchor="start" font-weight="bold">NOTES</text>
+<text x="1620" y="2680" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">1. Standalone unit: the test library lives in MCU flash and the OLED is the only display.</text>
+<text x="1620" y="2713" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">2. Every contact is ADC-readable — voltage measurement, current signature from the drop</text>
+<text x="1620" y="2746" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">   across its own 330 Ω, and the pre-power pull-signature scan all run on all 16 contacts.</text>
+<text x="1620" y="2779" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">3. The pre-power scan and firmware interlock run BEFORE any MOSFET closes; the delivered</text>
+<text x="1620" y="2812" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">   rail is then verified on the DUT's own power pin (it sits on an ADC channel).</text>
+<text x="1620" y="2845" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">4. PTC F1 (500 mA) is the hard backstop — there is no current-limiter IC in this design.</text>
+<text x="1620" y="2878" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">5. Internal pull-up/pull-down are OFF while measuring (a pull would shift the reading</text>
+<text x="1620" y="2911" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">   through the 330 Ω); pulls are used only for the scan and open-pin checks.</text>
+<text x="1620" y="2944" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">6. Channel order = F4P6 perimeter fan-out A7, A4, A5, A3, A6, A1, A0, A2 on both MCUs,</text>
+<text x="1620" y="2977" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">   so PCB traces run straight. Firmware must use pinmap-v4.csv, not an A0→B1 assumption.</text>
+<text x="1620" y="3010" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">7. Contact 4's gate pins are both on U2 — PWR4_VCC (U2 PC3) drives Q2, PWR4_GND (U2 PC2) drives Q3.</text>
+<text x="1620" y="3043" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">   Gate pulls make OFF the power-up state; the slave executor vetoes the forbidden state and</text>
+<text x="1620" y="3076" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">   changes role only via OFF. Co-locating the pair (owner's consolidation) removes the cross-MCU</text>
+<text x="1620" y="3109" font-family="DejaVu Sans Mono, monospace" font-size="15.5" fill="#111111" text-anchor="start">   reset race, so the BAT54 diode proposal is retired as redundant.</text>
+</svg>
