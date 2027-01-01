@@ -245,24 +245,35 @@ linked), and the plan's screens on an SSD1306/SSD1315 128×64
 module wired to U1 PC1 (SDA) / PC2 (SCL) — the plan's pins,
 unused by the POC rig, so there is no conflict. The build is
 **bench-proven** (2027-01-01: works as well as the debug
-console). Screens: boot splash, a stage-progress screen with
+console). Screens: a boot splash that lists what the tester
+can test (families, DIP-14/16, the library size — no wiring
+details), a stage-progress screen with
 a progress bar on the bottom row (it advances once per return
 contact through the Stage 0 census and once per later stage
 boundary — Stage 0 no longer looks frozen), a fault screen,
 and a result screen that always fits one 128×64 screen: the
-part name (wrapped, ≤ 3 lines; the hex-inverter union gets a
-compact two-line form — `HEX INVERTER` over
-`04/14/40106/4069/4584`; a fingerprint-only result shows
-`NO LIBRARY MATCH` with the family under it), a header line
-with the power pins in DUT numbering and the in/out counts
-(`VCC:16 GND:8 8IN 6OUT`), and a pin map drawn like the
-physical chip (top row contacts 16..9, the column numbers
-1..8 between the letter rows, bottom row contacts 1..8;
-V = VCC, G = GND, I = input, O = output, X = NC, - = outside
-the span). Driver and UI live in `master/oled.h`; the layout is
-pure text and can be exercised on the host with
-`tools/mock_result.c` (compile it with any C compiler and run
-it — it prints the result screens as text).
+part name (wrapped, ≤ 2 lines; the nine composed names that
+would need 3 — the hex-inverter union, the NAND twin, the
+125/126, the 163, three indeterminate-family names — get
+compact two-line OLED forms, e.g. `HEX INVERTER` over
+`04/14/40106/4069/4584`, while the console keeps the full
+names; a fingerprint-only result shows `NO LIBRARY MATCH`
+with the family under it), a function/detail line
+(`MODULUS 16 CONFIRMED` for a counter run, else the part's
+label, shortened by an OLED-only abbreviation pass when it
+exceeds the line), a colon-free header with the power pins
+in DUT numbering and the in/out counts (`VCC16 GND8 8IN
+6OUT` — two-digit counts fit as-is, worst case exactly 21
+chars), the map name (`MAP: STANDARD DIP-16`), and the part
+drawn as an IC at the bottom of the screen: pin letters over
+leads into a shell that carries the pin numbers in 3×5
+mini-digit glyphs, the body at the part's real pin count
+(a DIP-14's empty socket positions do not appear);
+V = VCC, G = GND, I = input, O = output, X = NC. Driver and
+UI live in `master/oled.h`; the layout can be exercised on
+the host with `tools/mock_result.c` (compile it with any C
+compiler and run it — it prints the result screens as text,
+the drawing as ASCII art).
 
 ## Flash — one chip at a time
 

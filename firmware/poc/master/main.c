@@ -48,6 +48,8 @@
                  * keeps the SWIO console instead. */
 static char ui_name[128]; /* Stage 4's composed name, for the
                            * result screen; empty = fingerprint only */
+static char ui_func[64];  /* Stage 4's function/detail line for
+                           * the result screen (see ui_func_line) */
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -1380,6 +1382,7 @@ static void stage4_identify(const powermap_t *m, int span,
 #endif
 #ifndef DEBUG
 	ui_name[0] = 0;
+	ui_func[0] = 0;
 #endif
 	s4_span = span;
 	s4_cls_in = 0;
@@ -1425,13 +1428,19 @@ static void stage4_identify(const powermap_t *m, int span,
 			char name[128];
 			s4_compose_name(e, name, sizeof(name));
 #ifndef DEBUG
+			/* The OLED name: the composed name, unless it
+			 * wraps past the result screen's 2-line name
+			 * field. Auditing all 267 composed names
+			 * (89 entries x 3 families) against the wrap
+			 * found nine that need 3 lines; each gets a
+			 * compact two-line form here. The console
+			 * string above (and its sim mirror) is
+			 * untouched in every case. */
+			snprintf(ui_name, sizeof(ui_name), "%s", name);
 			if (e->kind == EK_INV) {
 				/* The console's full union name is 66
-				 * chars — it cannot fit the result
-				 * screen's name field. The OLED gets
-				 * the compact two-line form instead;
-				 * the console string above (and its
-				 * sim mirror) is untouched. */
+				 * chars — it cannot fit the name
+				 * field at all. */
 				if (fam_class == FAM_LS)
 					snprintf(ui_name, sizeof(ui_name),
 					         "HEX INVERTER\n74LS04 / 74LS14");
@@ -1441,9 +1450,56 @@ static void stage4_identify(const powermap_t *m, int span,
 				else
 					snprintf(ui_name, sizeof(ui_name),
 					         "HEX INVERTER\n(FAMILY INDET.)");
-			} else {
-				snprintf(ui_name, sizeof(ui_name), "%s", name);
+			} else if (e->kind == EK_NAND_TWIN &&
+			           fam_class == FAM_LS) {
+				snprintf(ui_name, sizeof(ui_name),
+				         "74LS00 / 74LS132\n(SCHMITT SPLIT N/A)");
+			} else if (e->kind == EK_NAND_TWIN &&
+			           fam_class == FAM_CMOS) {
+				snprintf(ui_name, sizeof(ui_name),
+				         "74HC-CLASS 00 / 132\nNAND (SCHMITT N/A)");
+			} else if (e->kind == EK_BUF125 &&
+			           fam_class == FAM_CMOS) {
+				snprintf(ui_name, sizeof(ui_name),
+				         "74HC-CLASS 125\nTRI-STATE BUF, OE LOW");
+			} else if (e->kind == EK_BUF126 &&
+			           fam_class == FAM_CMOS) {
+				snprintf(ui_name, sizeof(ui_name),
+				         "74HC-CLASS 126\nTRI-STATE BUF, OE HI");
+			} else if (e->kind == EK_PART &&
+			           fam_class == FAM_CMOS &&
+			           strcmp(e->base, "163") == 0) {
+				snprintf(ui_name, sizeof(ui_name),
+				         "74HC-CLASS 163\nBINARY CTR, SYNC CLR");
+			} else if (e->kind == EK_PART &&
+			           fam_class != FAM_LS &&
+			           fam_class != FAM_CMOS &&
+			           strcmp(e->base, "156") == 0) {
+				snprintf(ui_name, sizeof(ui_name),
+				         "DUAL DEMUX OPEN-DRAIN\n(FAMILY INDET.)");
+			} else if (e->kind == EK_CD &&
+			           fam_class != FAM_LS &&
+			           fam_class != FAM_CMOS &&
+			           strcmp(e->base, "4086") == 0) {
+				snprintf(ui_name, sizeof(ui_name),
+				         "4-WIDE AOI EXPANDABLE\n(FAMILY INDET.)");
+			} else if (e->kind == EK_CD &&
+			           fam_class != FAM_LS &&
+			           fam_class != FAM_CMOS &&
+			           strcmp(e->base, "4029") == 0) {
+				snprintf(ui_name, sizeof(ui_name),
+				         "PRESET UP/DOWN CTR\n(FAMILY INDET.)");
 			}
+			/* The function/detail line: the modulus the
+			 * winning run's COUNT step confirmed, else
+			 * the entry's label (ui_func_line shortens
+			 * it for the screen; the console's label is
+			 * untouched). s4_modulus was reset at the
+			 * start of the winning s4_run_entry(), so it
+			 * holds exactly this entry's confirmed
+			 * modulus, or 0 if it recorded none. */
+			ui_func_line(e->label, s4_modulus,
+			             ui_func, sizeof(ui_func));
 #endif
 			if (e->kind == EK_COUNTER && s4_modulus)
 				printf("  Identified: %s (COUNT modulus %d confirmed).\r\n",
@@ -1556,11 +1612,13 @@ static void run_powered_stages(const powermap_t *m, int span)
 						 * family in words for the
 						 * fingerprint line. */
 						ui_result(ui_name[0] ? ui_name : NULL,
+						          ui_name[0] ? ui_func : NULL,
 						          fam_class == FAM_LS ? "TTL-TYPE" :
 						          fam_class == FAM_CMOS ? "CMOS" :
 						          fam_class == FAM_MIXED ? "MIXED" : "UNKNOWN",
 						          contact_to_pin(m->vcc, span),
 						          contact_to_pin(m->gnd, span),
+						          m->name, span,
 						          letters, n_in, n_out);
 					}
 #endif
@@ -1727,7 +1785,7 @@ static void analyze_and_report(void)
 		}
 		printf("[SCAN] Result: NO MATCH (no power applied).\r\n");
 #ifndef DEBUG
-		ui_result(NULL, NULL, -1, -1, NULL, 0, 0);
+		ui_result(NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
 #endif
 	}
 }

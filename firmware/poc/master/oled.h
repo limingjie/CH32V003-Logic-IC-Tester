@@ -26,11 +26,15 @@
  *
  * Owner's density rule: pack each screen, but a test RESULT
  * fits entirely on ONE screen — no scrolling. ui_result()
- * guarantees it: the name wraps to at most 3 lines, then a
- * header with the power pins and the in/out counts, then a
- * per-contact pin map drawn like the physical chip — 7 rows
- * worst case. The layout is pure text: tools/mock_result.c
- * runs it on the host (UI_HOST_TEST) and prints mock-ups.
+ * guarantees it: the name wraps to at most 2 lines (the few
+ * names that need 3 get compact two-line OLED forms in
+ * main.c), a function/detail line, a header with the power
+ * pins and the in/out counts, the map name, and — anchored
+ * to the bottom three pages — the IC drawing: the part at
+ * its real pin count inside a drawn shell. The text layout
+ * runs on the host (tools/mock_result.c, UI_HOST_TEST) and
+ * prints mock-ups; the drawing bands are pixel work there
+ * and ASCII art in the mock-ups.
  *
  * Failure behaviour: a missing or dead OLED must never break
  * the tester — every I2C wait is bounded, errors latch
@@ -61,9 +65,13 @@ int snprintf(char *buffer, unsigned int buffer_len,
 #endif
 
 /* ------------------------------------------------------------------ */
-/* Font: 5x7, column bytes (bit 0 = top pixel), ASCII 0x20..0x5F.     */
+/* Font: 5x7, column bytes (bit 0 = top pixel), ASCII 0x20..0x5F,     */
+/* plus — beyond the ASCII range, the owner's custom glyphs — the     */
+/* 3x5 mini digits (entries 64..73 = '0'..'9', three used columns,    */
+/* bits 0..4) that draw the pin numbers inside the result screen's    */
+/* IC shell, where a full 5x7 digit cannot fit.                       */
 
-static const uint8_t UI_FONT[64][5] = {
+static const uint8_t UI_FONT[74][5] = {
 	{0x00, 0x00, 0x00, 0x00, 0x00}, /*   */
 	{0x00, 0x00, 0x5F, 0x00, 0x00}, /* ! */
 	{0x00, 0x03, 0x00, 0x03, 0x00}, /* " */
@@ -128,6 +136,17 @@ static const uint8_t UI_FONT[64][5] = {
 	{0x00, 0x41, 0x41, 0x7F, 0x00}, /* ] */
 	{0x00, 0x02, 0x01, 0x02, 0x00}, /* ^ */
 	{0x40, 0x40, 0x40, 0x40, 0x40}, /* _ */
+	/* Mini digits 0..9 (3x5, bits 0..4; columns 3..4 unused). */
+	{0x1F, 0x11, 0x1F, 0x00, 0x00}, /* mini 0 */
+	{0x12, 0x1F, 0x10, 0x00, 0x00}, /* mini 1 */
+	{0x1D, 0x15, 0x17, 0x00, 0x00}, /* mini 2 */
+	{0x11, 0x15, 0x1F, 0x00, 0x00}, /* mini 3 */
+	{0x07, 0x04, 0x1F, 0x00, 0x00}, /* mini 4 */
+	{0x17, 0x15, 0x1B, 0x00, 0x00}, /* mini 5 */
+	{0x1F, 0x15, 0x1B, 0x00, 0x00}, /* mini 6 */
+	{0x01, 0x0A, 0x07, 0x00, 0x00}, /* mini 7 */
+	{0x1F, 0x15, 0x1F, 0x00, 0x00}, /* mini 8 */
+	{0x17, 0x15, 0x1F, 0x00, 0x00}, /* mini 9 */
 };
 
 /* ------------------------------------------------------------------ */
@@ -216,12 +235,75 @@ static void oled_init(void)
 
 static char ui_lines[UI_ROWS][UI_COLS + 1];
 
+/* ------------------------------------------------------------------ */
+/* The result screen's IC drawing: three bands on pages 5..7,         */
+/* anchored to the bottom of the screen, centred horizontally, the    */
+/* body drawn at the part's real pin count (per-side 8 or 7 — a       */
+/* DIP-14's empty socket positions do not appear at all):             */
+/*   band 0 (page 5): top pin letters (DUT pins span..half+1) with    */
+/*                    a lead tick in the band's bottom 2 pixels;      */
+/*   band 1 (page 6): the shell — continuous top/bottom borders,      */
+/*                    end caps, and the pin numbers 1..half inside    */
+/*                    in the 3x5 mini digits (UI_FONT 64..73);        */
+/*   band 2 (page 7): bottom pin letters (DUT pins 1..half) with a    */
+/*                    lead tick in the band's top 2 pixels.           */
+/* ui_draw_top/bot hold the per-pin letters in DUT pin order.         */
+
+#define UI_DRAW_PAGE0 5
+
+static int  ui_draw_on;
+static int  ui_draw_half;   /* pins per side: 8 or 7 */
+static char ui_draw_top[8]; /* DUT pins span..half+1, left to right */
+static char ui_draw_bot[8]; /* DUT pins 1..half, left to right */
+
 #ifdef UI_HOST_TEST
-/* Host mock-ups: "drawing" prints the 8 text lines to stdout
- * so the layout can be eyeballed and diffed without hardware
- * (tools/mock_result.c). Page updates are no-ops. */
+/* Host mock-ups: "drawing" prints the screen to stdout so the
+ * layout can be eyeballed and diffed without hardware
+ * (tools/mock_result.c). Text pages are printed as |...|
+ * lines; the IC drawing comes out as the prototype's five
+ * ASCII rows (letters / ticks / shell / ticks / letters).
+ * Page updates are no-ops. */
+static void ui_draw_ascii(void)
+{
+	int half = ui_draw_half;
+	int start = 9 - half; /* first letter column, 3-char pitch */
+	char row[40];
+	for (int r = 0; r < 5; r++) {
+		memset(row, ' ', sizeof(row));
+		int len;
+		if (r == 0 || r == 4) {
+			const char *letters = r == 0 ? ui_draw_top
+			                             : ui_draw_bot;
+			for (int i = 0; i < half; i++)
+				row[start + 3 * i] = letters[i];
+			len = start + 3 * (half - 1) + 1;
+		} else if (r == 1 || r == 3) {
+			for (int i = 0; i < half; i++)
+				row[start + 3 * i] = '|';
+			len = start + 3 * (half - 1) + 1;
+		} else {
+			row[start - 1] = '[';
+			for (int i = 0; i < half; i++)
+				row[start + 3 * i] = (char)('1' + i);
+			row[start + 3 * (half - 1) + 1] = ']';
+			len = start + 3 * (half - 1) + 2;
+		}
+		row[len] = 0;
+		puts(row);
+	}
+}
+
 static void ui_draw(void)
 {
+	if (ui_draw_on) {
+		for (int r = 0; r < UI_DRAW_PAGE0; r++) {
+			putchar('|');
+			fwrite(ui_lines[r], 1, UI_COLS, stdout);
+			fputs("|\n", stdout);
+		}
+		ui_draw_ascii();
+		return;
+	}
 	for (int r = 0; r < UI_ROWS; r++) {
 		putchar('|');
 		fwrite(ui_lines[r], 1, UI_COLS, stdout);
@@ -236,9 +318,69 @@ static void ui_draw_page(int page)
 #else
 static uint8_t ui_page[128];
 
+/* Pin-slot geometry: 14 px pitch, 5 px letters, the drawing
+ * centred in the 128 px width. */
+static int ui_slot_x(int i)
+{
+	int w = (ui_draw_half - 1) * 14 + 5;
+	return (128 - w) / 2 + i * 14;
+}
+
+static void ui_send_page(int page)
+{
+	uint8_t setpage[3] = { (uint8_t)(0xB0 + page), 0x00, 0x10 };
+	oled_cmds(setpage, 3);
+	oled_tx(0x40, ui_page, 128);
+}
+
+static void ui_draw_band(int band)
+{
+	memset(ui_page, 0, sizeof(ui_page));
+	int half = ui_draw_half;
+	if (band == 1) {
+		/* The shell: borders across the body width, end
+		 * caps, and the pin numbers inside in the mini
+		 * digits (their bits 0..4 shifted up one row, so
+		 * they sit between the border rows 0 and 7). */
+		int bl = ui_slot_x(0) + 2 - 8;
+		int br = ui_slot_x(half - 1) + 2 + 8;
+		for (int x = bl; x <= br; x++) ui_page[x] |= 0x81;
+		for (int i = 0; i < half; i++) {
+			const uint8_t *g = UI_FONT[64 + (i + 1)];
+			int cx = ui_slot_x(i) + 2;
+			for (int k = 0; k < 3; k++)
+				ui_page[cx - 1 + k] |= (uint8_t)(g[k] << 1);
+		}
+		ui_page[bl] = 0xFF;
+		ui_page[br] = 0xFF;
+	} else {
+		/* A letter band: 5x7 letters over the pin slots,
+		 * plus the lead tick — bottom 2 pixels in the top
+		 * band, top 2 pixels in the bottom band — at each
+		 * pin's centre column, joining letter to shell. */
+		const char *letters = band == 0 ? ui_draw_top
+		                                : ui_draw_bot;
+		uint8_t tick = band == 0 ? 0xC0 : 0x03;
+		for (int i = 0; i < half; i++) {
+			char ch = letters[i];
+			if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+			const uint8_t *g = UI_FONT[(ch >= 0x20 && ch <= 0x5F)
+			                           ? ch - 0x20 : '?' - 0x20];
+			int x = ui_slot_x(i);
+			for (int k = 0; k < 5; k++) ui_page[x + k] = g[k];
+			ui_page[x + 2] |= tick;
+		}
+	}
+	ui_send_page(UI_DRAW_PAGE0 + band);
+}
+
 static void ui_draw_page(int page)
 {
 	if (oled_dead) return;
+	if (ui_draw_on && page >= UI_DRAW_PAGE0) {
+		ui_draw_band(page - UI_DRAW_PAGE0);
+		return;
+	}
 	int x = 0;
 	for (int c = 0; c < UI_COLS; c++) {
 		char ch = ui_lines[page][c];
@@ -249,9 +391,7 @@ static void ui_draw_page(int page)
 		ui_page[x++] = 0;
 	}
 	while (x < 128) ui_page[x++] = 0;
-	uint8_t setpage[3] = { (uint8_t)(0xB0 + page), 0x00, 0x10 };
-	oled_cmds(setpage, 3);
-	oled_tx(0x40, ui_page, 128);
+	ui_send_page(page);
 }
 
 static void ui_draw(void)
@@ -274,6 +414,7 @@ static void ui_set_line(int row, const char *text)
 static void ui_clear(void)
 {
 	for (int r = 0; r < UI_ROWS; r++) ui_set_line(r, "");
+	ui_draw_on = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -286,7 +427,7 @@ static void ui_clear(void)
 
 static int ui_result_shown;
 static int ui_notes;
-static int ui_wrap_name(const char *name, int first_row);
+static int ui_wrap_name(const char *name, int first_row, int max_lines);
 static void ui_bar_set(int done, int total);
 
 static void ui_scan_start(void)
@@ -349,55 +490,65 @@ static void ui_fault(const char *msg)
 {
 	ui_clear();
 	ui_set_line(0, "FAULT - POWER OFF");
-	ui_wrap_name(msg, 2);
+	ui_wrap_name(msg, 2, 3);
 	ui_result_shown = 1;
 	ui_draw();
 }
 
 static void ui_splash(void)
 {
+	/* Capability, not connections (owner, screen redesign):
+	 * what the tester can test, not how the screen is wired.
+	 * The ten natural lines (two of them blank) fit the 8-row
+	 * screen by dropping the blanks. */
 	ui_clear();
 	ui_set_line(0, "LOGIC IC TESTER");
-	ui_set_line(1, "LITE-16 POC");
-	ui_set_line(3, "OLED: SSD1306/1315");
-	ui_set_line(4, "BUS: PC6  SLAVE: U2");
-	ui_set_line(6, "INSERT CHIP,");
-	ui_set_line(7, "PRESS TEST BUTTON");
+	ui_set_line(1, "LITE-16 AUTO-ID");
+	ui_set_line(2, "TESTS 74HC / 74LS");
+	ui_set_line(3, "AND CD4000 LOGIC");
+	ui_set_line(4, "DIP-14 AND DIP-16");
+	ui_set_line(5, "89 TESTS - 97 PARTS");
+	ui_set_line(6, "INSERT CHIP, PRESS");
+	ui_set_line(7, "THE TEST BUTTON");
 	ui_draw();
 }
 
 /* ------------------------------------------------------------------ */
-/* Result screen — the whole verdict on ONE screen, never scrolled:   */
-/*   name lines    part name, word-wrapped, at most 3 lines. With     */
-/*                 no name (fingerprint only), line 1 is              */
-/*                 "NO LIBRARY MATCH" and line 2 carries the          */
-/*                 family: "FINGERPRINT: <family>".                   */
-/*   header line   "VCC:16 GND:8 8IN 6OUT" — the power pins in DUT    */
-/*                 pin numbers, then the classification counts.       */
-/*                 (A two-digit count drops the space between         */
-/*                 the counts — "12IN2OUT" — to stay in 21 chars.)    */
-/*                 With no map applied the pins show as "--" and      */
-/*                 the counts are omitted.                            */
-/*   map rows      the socket drawn like the physical chip, pin-1     */
-/*                 end at the left: top row = contacts 16..9, then    */
-/*                 the column numbers 1..8 BETWEEN the letter rows    */
-/*                 (the owner's layout — it reads like the part),     */
-/*                 bottom row = contacts 1..8. Letters are per        */
-/*                 contact: V = VCC, G = GND, I = input, O = output,  */
-/*                 X = NC, - = outside the part's span.               */
-/* Worst case is 3 + 1 + 3 = 7 of the 8 rows. With no power           */
-/* (letters == NULL) the map rows carry the no-power advisory         */
-/* lines instead — there is no classification to draw.                */
+/* Result screen v3 — the whole verdict on ONE screen, never          */
+/* scrolled (the owner's approved prototype):                         */
+/*   name       part name, word-wrapped, at most 2 lines. The few     */
+/*              names that wrap to 3 (nine of the 267 family          */
+/*              combinations, audited) get compact two-line OLED      */
+/*              forms in main.c instead; the console keeps the        */
+/*              full names. With no name (fingerprint only),          */
+/*              line 1 is "NO LIBRARY MATCH" and line 2 carries       */
+/*              the family: "FINGERPRINT: <family>".                  */
+/*   function   one detail line: "MODULUS <n> CONFIRMED" for a        */
+/*              counter run that recorded a modulus, else the         */
+/*              entry's label (see ui_func_line).                     */
+/*   header     "VCC16 GND8 8IN 6OUT" — colon-free and uniform, so    */
+/*              two-digit counts need no fallback: the worst case     */
+/*              "VCC16 GND8 12IN 11OUT" is exactly 21 chars. With     */
+/*              no map applied the pins show as "--" and the          */
+/*              counts are omitted.                                   */
+/*   map line   "MAP: STANDARD DIP-16" — the applied map's name.      */
+/*   drawing    the IC drawing (pages 5..7, bottom-anchored): the     */
+/*              part in its shell at its real pin count, letters      */
+/*              per DUT pin — V = VCC, G = GND, I = input,            */
+/*              O = output, X = NC. Spare rows above the drawing      */
+/*              stay blank. With no power (letters == NULL)           */
+/*              there is no classification to draw: the header is     */
+/*              followed by the no-power advisory lines instead.      */
 
-static int ui_wrap_name(const char *name, int first_row)
+static int ui_wrap_name(const char *name, int first_row, int max_lines)
 {
-	/* Greedy word wrap into at most 3 lines of UI_COLS; a
-	 * '\n' in the name forces a line break (the two-line
-	 * OLED short names use it). Returns the row after the
-	 * last line written. */
+	/* Greedy word wrap into at most max_lines lines of
+	 * UI_COLS; a '\n' in the name forces a line break (the
+	 * two-line OLED short names use it). Returns the row
+	 * after the last line written. */
 	int row = first_row;
 	const char *p = name;
-	while (*p && row < first_row + 3) {
+	while (*p && row < first_row + max_lines) {
 		while (*p == ' ') p++;
 		if (!*p) break;
 		char line[UI_COLS + 1];
@@ -422,14 +573,66 @@ static int ui_wrap_name(const char *name, int first_row)
 	return row;
 }
 
-static void ui_result(const char *name, const char *fam_line,
-                      int vcc_pin, int gnd_pin, const char *letters,
-                      int n_in, int n_out)
+/* ------------------------------------------------------------------ */
+/* The function/detail line (OLED only — the console prints the       */
+/* full label in its Candidate/Identified lines and never needs       */
+/* this). Two sources:                                                */
+/*   - a run that recorded a modulus (the COUNT step sets it when     */
+/*     the wrap is observed): "MODULUS <n> CONFIRMED";                */
+/*   - otherwise the entry's label, uppercased. A label longer than   */
+/*     the 21-char line is shortened by this abbreviation pass,       */
+/*     applied in order, stopping as soon as the line fits:           */
+/*       BUFFER -> BUF, COUNTER -> CTR, DECODER -> DEC,               */
+/*       EXPANDABLE -> EXP, then ", " -> ",", then HIGH -> HI.        */
+/*     The pass runs ONLY in this OLED compose path; the console      */
+/*     always sees the full labels.                                   */
+
+static void ui_replace_all(char *s, const char *from, const char *to)
+{
+	size_t fl = strlen(from), tl = strlen(to);
+	char *p = s;
+	while ((p = strstr(p, from)) != NULL) {
+		memmove(p + tl, p + fl, strlen(p + fl) + 1);
+		memcpy(p, to, tl);
+		p += tl;
+	}
+}
+
+static void ui_func_line(const char *label, int modulus,
+                         char *out, unsigned n)
+{
+	if (modulus) {
+		snprintf(out, n, "MODULUS %d CONFIRMED", modulus);
+		return;
+	}
+	unsigned i = 0;
+	for (; i + 1 < n && label[i]; i++) {
+		char ch = label[i];
+		out[i] = (ch >= 'a' && ch <= 'z') ? (char)(ch - 'a' + 'A')
+		                                  : ch;
+	}
+	out[i] = 0;
+	static const char *const rules[][2] = {
+		{ "BUFFER", "BUF" }, { "COUNTER", "CTR" },
+		{ "DECODER", "DEC" }, { "EXPANDABLE", "EXP" },
+		{ ", ", "," }, { "HIGH", "HI" },
+	};
+	for (unsigned r = 0; r < sizeof(rules) / sizeof(rules[0]); r++) {
+		if (strlen(out) <= UI_COLS) break;
+		ui_replace_all(out, rules[r][0], rules[r][1]);
+	}
+}
+
+static void ui_result(const char *name, const char *func_line,
+                      const char *fam_line, int vcc_pin, int gnd_pin,
+                      const char *map_name, int span,
+                      const char *letters, int n_in, int n_out)
 {
 	ui_clear();
 	int row;
 	if (name) {
-		row = ui_wrap_name(name, 0);
+		row = ui_wrap_name(name, 0, 2);
+		if (func_line) ui_set_line(row++, func_line);
 	} else {
 		ui_set_line(0, "NO LIBRARY MATCH");
 		if (fam_line) {
@@ -442,46 +645,45 @@ static void ui_result(const char *name, const char *fam_line,
 		row = 2;
 	}
 	{
-		/* Scratch is wider than a screen line on purpose:
-		 * the header is composed at full length, the
-		 * two-digit-count fallback below shortens it, and
-		 * ui_set_line cuts whatever remains to 21 chars. */
 		char hdr[64];
-		if (vcc_pin > 0) {
-			snprintf(hdr, sizeof(hdr), "VCC:%d GND:%d %dIN %dOUT",
+		if (vcc_pin > 0)
+			snprintf(hdr, sizeof(hdr), "VCC%d GND%d %dIN %dOUT",
 			         vcc_pin, gnd_pin, n_in, n_out);
-			if (strlen(hdr) > UI_COLS)
-				/* Two-digit counts: the space between
-				 * the counts is the only slack in
-				 * the line. */
-				snprintf(hdr, sizeof(hdr),
-				         "VCC:%d GND:%d %dIN%dOUT",
-				         vcc_pin, gnd_pin, n_in, n_out);
-		} else {
-			snprintf(hdr, sizeof(hdr), "VCC:-- GND:--");
-		}
+		else
+			snprintf(hdr, sizeof(hdr), "VCC-- GND--");
 		ui_set_line(row++, hdr);
 	}
 	if (letters) {
-		char line[UI_COLS + 1];
-		int m = 0;
-		for (int i = 0; i < 8; i++) { /* top row: contacts 16..9 */
-			if (m) line[m++] = ' ';
-			line[m++] = letters[16 - i];
+		if (map_name) {
+			char line[UI_COLS + 1];
+			int m = snprintf(line, sizeof(line), "MAP: ");
+			for (int i = 0; map_name[i] && m < UI_COLS; i++) {
+				char ch = map_name[i];
+				line[m++] = (ch >= 'a' && ch <= 'z')
+				            ? (char)(ch - 'a' + 'A') : ch;
+			}
+			line[m] = 0;
+			ui_set_line(row++, line);
 		}
-		line[m] = 0;
-		ui_set_line(row++, line);
-		ui_set_line(row++, "1 2 3 4 5 6 7 8");
-		m = 0;
-		for (int i = 0; i < 8; i++) { /* bottom row: contacts 1..8 */
-			if (m) line[m++] = ' ';
-			line[m++] = letters[1 + i];
+		/* The drawing's per-pin letters, in DUT pin order.
+		 * The letters array is per socket contact; DUT pin
+		 * p sits at contact p on the low side and at
+		 * contact p + (16 - span) on the high side — so
+		 * the top band (pins span..half+1) reads contacts
+		 * 16 downwards and the bottom band (pins 1..half)
+		 * reads contacts 1 upwards. Only the part's own
+		 * pins are drawn: for a DIP-14 the empty socket
+		 * positions do not appear at all. */
+		int half = span / 2;
+		ui_draw_half = half;
+		for (int i = 0; i < half; i++) {
+			ui_draw_top[i] = letters[16 - i];
+			ui_draw_bot[i] = letters[1 + i];
 		}
-		line[m] = 0;
-		ui_set_line(row, line);
+		ui_draw_on = 1;
 	} else {
 		/* No power was applied: no classification exists,
-		 * so the map rows carry the advisory lines. */
+		 * so the advisory lines follow the header. */
 		ui_set_line(row++, "NO POWER APPLIED");
 		ui_set_line(row, "CHECK SEATING / TYPE");
 	}
