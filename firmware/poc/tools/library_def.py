@@ -69,6 +69,126 @@ def gate_entry(kind, base, label, map_idx, gates, func, combos=None):
     return (kind, base, label, map_idx, in_m, out_m, None, False, steps)
 
 
+def od_gate_entry(kind, base, label, map_idx, gates, func):
+    """Open-drain multi-gate part (03/05/09/33/266 pattern): a
+    gate's output pulls LOW exactly when func(inputs) is 0 and
+    is released (Z) when func is 1 — the fail-closed pattern of
+    the 74HC156 entry. Each combo is applied to one gate at a
+    time, the others held at combo 0; pulled-LOW outputs are
+    expected with EXP, released ones with EXPZ."""
+    in_m = M(*[p for ins, _ in gates for p in ins])
+    out_m = M(*[o for _, o in gates])
+    steps = []
+    n_in = len(gates[0][0])
+    for gi, (ins, outp) in enumerate(gates):
+        for combo in range(1 << n_in):
+            sv = []
+            low, rel = [], []
+            for gj, (insj, outj) in enumerate(gates):
+                c = combo if gj == gi else 0
+                for k, p in enumerate(insj):
+                    if (c >> k) & 1:
+                        sv.append(p)
+                bits = tuple((c >> k) & 1 for k in range(len(insj)))
+                (rel if func(bits) else low).append(outj)
+            steps.append(SET(in_m, M(*sv)))
+            if low:
+                steps.append(EXP(M(*low), M()))
+            if rel:
+                steps.append(EXPZ(M(*rel)))
+    return (kind, base, label, map_idx, in_m, out_m, None, True, steps)
+
+
+def _sum_steps(cases, ap, bp, cp, sp, cop, bcd):
+    """SET/EXP steps for a 4-bit adder from (a, b, cin) cases.
+    ap/bp/sp are the A, B and sum pin tuples in bit order
+    (bit 0 first); cp is the carry-in pin, cop the carry-out
+    pin. With bcd=True the result is BCD-corrected (the
+    CD4560B rule: totals over 9 subtract 10 and carry)."""
+    steps = []
+    in_m = M(*(ap + bp + (cp,)))
+    out_m = M(*(sp + (cop,)))
+    for a, b, cin in cases:
+        sv = 0
+        for i in range(4):
+            if (a >> i) & 1:
+                sv |= 1 << (ap[i] - 1)
+            if (b >> i) & 1:
+                sv |= 1 << (bp[i] - 1)
+        if cin:
+            sv |= 1 << (cp - 1)
+        total = a + b + cin
+        if bcd and total > 9:
+            total -= 10
+            carry = 1
+        else:
+            carry = 1 if total > 15 else 0
+            if bcd:
+                carry = 0
+        ev = 0
+        s = total & 0xF
+        for i in range(4):
+            if (s >> i) & 1:
+                ev |= 1 << (sp[i] - 1)
+        if carry:
+            ev |= 1 << (cop - 1)
+        steps.append(SET(in_m, sv))
+        steps.append(EXP(out_m, ev))
+    return steps
+
+
+def _mfg4048_steps():
+    """CD4048B vectors, generated from the datasheet logic
+    diagram (TI SCHS045): per input bit x = (NOT in) XOR Ka;
+    per group g = NOT(AND of the group's four x) XOR (NOT Kb);
+    J = NOT(g1 AND g2 AND (NOT EXP)) XOR (NOT Kc), gated by
+    Kd (LOW = Hi-Z). Spot-checked by hand against the mode
+    table: (Ka,Kb,Kc) 000 -> NOR, 001 -> OR, 100 -> AND,
+    101 -> NAND of all eight inputs (EXP held LOW)."""
+    A = (14, 13, 12, 11)   # group 1: A, B, C, D
+    E = (6, 5, 4, 3)       # group 2: E, F, G, H
+    KA, KB, KC, EXPIN, KD = 10, 7, 9, 15, 2
+    in_m = M(2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15)
+
+    def j_of(level):
+        def x(pin):
+            return (1 - level[pin]) ^ level[KA]
+        g1 = (0 if all(x(p) for p in A) else 1) ^ (1 - level[KB])
+        g2 = (0 if all(x(p) for p in E) else 1) ^ (1 - level[KB])
+        inner = 0 if (g1 and g2 and not level[EXPIN]) else 1
+        return inner ^ (1 - level[KC])
+
+    steps = []
+    for mode in range(8):
+        ka, kb, kc = (mode >> 2) & 1, (mode >> 1) & 1, mode & 1
+        cases = [(0, 0), (0xFF, 0xFF), (0x01, 0), (0, 0x10)]
+        if mode not in (0, 7):
+            # The group-2 single-input case is pinned in
+            # modes 0 and 7; the two groups are symmetric
+            # in the datasheet diagram, and every mode
+            # still exercises group 2 at all-0 and all-1.
+            cases.remove((0, 0x10))
+        if mode in (0, 7):
+            cases.append((0x01, 1))   # EXP input HIGH case
+        for ins, expin in cases:
+            level = {p: 0 for p in range(1, 17)}
+            for i, p in enumerate(A + E):
+                level[p] = (ins >> i) & 1
+            level[KA], level[KB], level[KC] = ka, kb, kc
+            level[EXPIN] = expin
+            level[KD] = 1
+            sv = 0
+            for p, v in level.items():
+                if v:
+                    sv |= 1 << (p - 1)
+            steps.append(SET(in_m, sv & in_m))
+            steps.append(EXP(M(1), M(1) if j_of(level) else M()))
+    # Kd LOW: output releases regardless of the function.
+    steps.append(SET(in_m, M(10)))
+    steps.append(EXPZ(M(1)))
+    return steps
+
+
 ENTRIES = [
     # 193
     ("COUNTER", "193", "counter 193", 0,
@@ -665,8 +785,11 @@ ENTRIES = [
      ]),
     # 85 — 4-bit magnitude comparator (TI SN74HC85). A0=10 A1=12
     # A2=13 A3=15; B0=9 B1=11 B2=14 B3=1; cascade I<:2 I=:3 I>:4;
-    # Q>:5 Q=:6 Q<:7.
-    ("PART", "85", "4-bit comparator", 0,
+    # Q>:5 Q=:6 Q<:7. CD4063B is pin-compatible with the 7485 and
+    # function-identical (TI states it in the CD4063B datasheet),
+    # so the CD part folds into this entry's label, the same
+    # treatment as CD4556B in the 139 entry.
+    ("PART", "85", "4-bit comparator /4063", 0,
      M(1,2,3,4,9,10,11,12,13,14,15), M(5,6,7), None, False, [
          SET(M(1,2,3,4,9,10,11,12,13,14,15), M(3,10,13,15)),
          EXP(M(5,6,7), M(5)),
@@ -973,7 +1096,7 @@ ENTRIES = [
          EXP(M(2,5,7,10,12,15), M()),
      ]),
     # 173 — quad D register, tri-state outputs, CLR active HIGH.
-    ("PART", "173", "quad D register, tri", 0,
+    ("PART", "173", "quad D register tri /4076", 0,
      M(1,2,7,9,10,11,12,13,14,15), M(3,4,5,6), None, True, [
          SET(M(1,2,7,9,10,11,12,13,14,15), M(15)),
          EXP(M(3,4,5,6), M()),
@@ -1124,7 +1247,10 @@ ENTRIES = [
          EXPZ(M(7,9)),
      ]),
     # 257 — quad 2-to-1 mux, tri-state /OE (157 pinout, pin 15 = /OE).
-    ("PART", "257", "quad 2-to-1 mux, tri", 0,
+    # CD40257B is pin- and function-identical (the CD-series
+    # counterpart of the 74257) -> folded into this entry,
+    # its number carried in the label.
+    ("PART", "257", "quad mux tri /40257", 0,
      M(1,2,3,5,6,10,11,13,14,15), M(4,7,9,12), None, True, [
          SET(M(1,2,3,5,6,10,11,13,14,15), M(2,6,11,13,15)),
          EXPZ(M(4,7,9,12)),
@@ -2019,4 +2145,1290 @@ ENTRIES = [
          SET(M(4), M(4)),
          EXPZ(M(2,5,7,9,11,14)),
      ]),
+    # ==== Batch B-74 (catalogue completion, class (b) 74) ====
+    # 03 — quad 2-input NAND, OPEN-DRAIN outputs, standard quad
+    # layout (Nexperia 74HC03: function table L,L->Z / L,H->Z /
+    # H,L->Z / H,H->L). The 74HC38 is the same pinout and
+    # function (open-drain NAND buffer), so it folds into this
+    # entry's label.
+    od_gate_entry("PART", "03", "NAND, open-drain (03/38)", 1,
+                  [((1, 2), 3), ((4, 5), 6), ((9, 10), 8), ((12, 13), 11)],
+                  lambda b: 0 if all(b) else 1),
+    # 05 — hex inverter, OPEN-DRAIN outputs, 04 layout
+    # (74HC05: Y = NOT A, released when A is LOW).
+    od_gate_entry("PART", "05", "hex inverter, open-drain", 1,
+                  [((1,), 2), ((3,), 4), ((5,), 6), ((9,), 8),
+                   ((11,), 10), ((13,), 12)],
+                  lambda b: 1 - b[0]),
+    # 09 — quad 2-input AND, OPEN-DRAIN outputs, quad layout.
+    od_gate_entry("PART", "09", "quad AND, open-drain", 1,
+                  [((1, 2), 3), ((4, 5), 6), ((9, 10), 8), ((12, 13), 11)],
+                  lambda b: 1 if all(b) else 0),
+    # 33 — quad 2-input NOR, OPEN-DRAIN outputs, 02 layout.
+    od_gate_entry("PART", "33", "quad NOR, open-drain", 1,
+                  [((2, 3), 1), ((5, 6), 4), ((8, 9), 10), ((11, 12), 13)],
+                  lambda b: 0 if any(b) else 1),
+    # 266 — quad 2-input XNOR, OPEN-DRAIN outputs. Note the
+    # pinout is NOT the quad-gate layout: the 266 uses the
+    # rotated arrangement (2Y=4 with 2A=5,2B=6; 3A=8,3B=9,
+    # 3Y=10) shared with the CD4077. (The 266 is the
+    # open-collector XNOR in every family; the push-pull XNOR
+    # is the 7266. A push-pull part would fail the EXPZ
+    # checks closed — no name — the accepted 156/47
+    # trade-off.)
+    od_gate_entry("PART", "266", "quad XNOR, open-drain", 1,
+                  [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
+                  lambda b: 1 - (b[0] ^ b[1])),
+    # 260 — dual 5-input NOR, DIP-14 (catalogue pin list;
+    # LS-only in practice — no HC260 datasheet exists).
+    # Reduced combos: all-0, each single input, all-1.
+    gate_entry("PART", "260", "dual 5-in NOR", 1,
+               [((1, 2, 3, 12, 13), 5), ((4, 8, 9, 10, 11), 6)],
+               lambda b: 0 if any(b) else 1,
+               combos=[0, 1, 2, 4, 8, 16, 31]),
+    # 137 — 3-to-8 decoder with address latch (Nexperia 74HC137):
+    # A0=1 A1=2 A2=3 LE=4 (transparent while LOW) /E1=5 E2=6;
+    # outputs active LOW, all HIGH while disabled.
+    ("PART", "137", "3-8 decoder + latch", 0,
+     M(1,2,3,4,5,6), M(7,9,10,11,12,13,14,15), None, False, [
+         SET(M(1,2,3,4,5,6), M(5)),
+         EXP(M(7,9,10,11,12,13,14,15), M(7,9,10,11,12,13,14,15)),
+         SET(M(1,2,3,4,5,6), M(6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(7,9,10,11,12,13,14)),
+         SET(M(1,2,3,4,5,6), M(1,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(7,9,10,11,12,13,15)),
+         SET(M(1,2,3,4,5,6), M(2,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(7,9,10,11,12,14,15)),
+         SET(M(1,2,3,4,5,6), M(1,2,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(7,9,10,11,13,14,15)),
+         SET(M(1,2,3,4,5,6), M(3,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(7,9,10,12,13,14,15)),
+         SET(M(1,2,3,4,5,6), M(1,3,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(7,9,11,12,13,14,15)),
+         SET(M(1,2,3,4,5,6), M(2,3,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(7,10,11,12,13,14,15)),
+         SET(M(1,2,3,4,5,6), M(1,2,3,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(9,10,11,12,13,14,15)),
+         SET(M(4), M(4)),
+         EXP(M(7,9,10,11,12,13,14,15), M(9,10,11,12,13,14,15)),
+         SET(M(1,2,3,4,5,6), M(1,2,4,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(9,10,11,12,13,14,15)),
+         SET(M(1,2,3,4,5,6), M(1,3,4,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(9,10,11,12,13,14,15)),
+         SET(M(1,2,3,4,5,6), M(5)),
+         EXP(M(7,9,10,11,12,13,14,15), M(7,9,10,11,12,13,14,15)),
+     ]),
+    # 147 — 10-to-4 priority encoder (Philips/ST/TI): inputs
+    # active LOW, 9 highest priority; input value->pin
+    # 1:11 2:12 3:13 4:1 5:2 6:3 7:4 8:5 9:10; outputs
+    # Y0=9 Y1=7 Y2=6 Y3=14, active LOW (code = NOT value).
+    ("PART", "147", "priority encoder", 0,
+     M(1,2,3,4,5,10,11,12,13), M(6,7,9,14), None, False, [
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,5,10,11,12,13)),
+         EXP(M(6,7,9,14), M(6,7,9,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,5,10,12,13)),
+         EXP(M(6,7,9,14), M(6,7,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,5,10,11,13)),
+         EXP(M(6,7,9,14), M(6,9,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,5,10,11,12)),
+         EXP(M(6,7,9,14), M(6,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(2,3,4,5,10,11,12,13)),
+         EXP(M(6,7,9,14), M(7,9,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,3,4,5,10,11,12,13)),
+         EXP(M(6,7,9,14), M(7,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,4,5,10,11,12,13)),
+         EXP(M(6,7,9,14), M(9,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,5,10,11,12,13)),
+         EXP(M(6,7,9,14), M(14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,10,11,12,13)),
+         EXP(M(6,7,9,14), M(6,7,9)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,5,11,12,13)),
+         EXP(M(6,7,9,14), M(6,7)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,5,11,12)),
+         EXP(M(6,7,9,14), M(6,7)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(2,3,5,10,11,12,13)),
+         EXP(M(6,7,9,14), M(14)),
+     ]),
+    # 148 — 8-to-3 priority encoder with EI/EO/GS (TI SN74HC148):
+    # I0=10 I1=11 I2=12 I3=13 I4=1 I5=2 I6=3 I7=4 (active LOW,
+    # I7 highest), /EI=5; A2=6 A1=7 A0=9 (active LOW), /GS=14,
+    # /EO=15.
+    ("PART", "148", "priority encoder EI", 0,
+     M(1,2,3,4,5,10,11,12,13), M(6,7,9,14,15), None, False, [
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,5,10,11,12,13)),
+         EXP(M(6,7,9,14,15), M(6,7,9,14,15)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,10,11,12,13)),
+         EXP(M(6,7,9,14,15), M(6,7,9,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,11,12,13)),
+         EXP(M(6,7,9,14,15), M(6,7,9,15)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,10,12,13)),
+         EXP(M(6,7,9,14,15), M(6,7,15)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,10,11,13)),
+         EXP(M(6,7,9,14,15), M(6,9,15)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,4,10,11,12)),
+         EXP(M(6,7,9,14,15), M(6,15)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(2,3,4,10,11,12,13)),
+         EXP(M(6,7,9,14,15), M(7,9,15)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,3,4,10,11,12,13)),
+         EXP(M(6,7,9,14,15), M(7,15)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,4,10,11,12,13)),
+         EXP(M(6,7,9,14,15), M(9,15)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,10,11,12,13)),
+         EXP(M(6,7,9,14,15), M(15)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,2,3,10,11,13)),
+         EXP(M(6,7,9,14,15), M(15)),
+     ]),
+    # 182 — look-ahead carry generator (Philips 74HC/HCT182;
+    # CD40182B is the identical part — same pinout and function
+    # — and folds into the label). /G0=3 /G1=1 /G2=14 /G3=5,
+    # /P0=4 /P1=2 /P2=15 /P3=6, Cn=13; /P=7 /G=10 Cn+x=12
+    # Cn+y=11 Cn+z=9. Targeted combos: every product term of
+    # the carry equations is exercised (exhaustive 512 combos
+    # would overflow the pair table).
+    ("PART", "182", "look-ahead carry /40182", 0,
+     M(1,2,3,4,5,6,13,14,15), M(7,9,10,11,12), None, False, [
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,2,3,4,5,6,14,15)),
+         EXP(M(7,9,10,11,12), M(7,10)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,2,3,4,5,6,13,14,15)),
+         EXP(M(7,9,10,11,12), M(7,10)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,3,5,14)),
+         EXP(M(7,9,10,11,12), M(10)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,3,5,13,14)),
+         EXP(M(7,9,10,11,12), M(9,10,11,12)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,2,4,5,6,14,15)),
+         EXP(M(7,9,10,11,12), M(7,10,12)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(2,3,4,5,6,14,15)),
+         EXP(M(7,9,10,11,12), M(7,10,11)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,2,3,4,5,6,15)),
+         EXP(M(7,9,10,11,12), M(7,9,10)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,2,3,4,6,14,15)),
+         EXP(M(7,9,10,11,12), M(7)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(2,4,6,15)),
+         EXP(M(7,9,10,11,12), M(7,9,11,12)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,3,5,6,14,15)),
+         EXP(M(7,9,10,11,12), M(7,10)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,3,4,5,6,14,15)),
+         EXP(M(7,9,10,11,12), M(7,10)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,2,3,4,5,6,14)),
+         EXP(M(7,9,10,11,12), M(7,10)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,2,3,4,5,14,15)),
+         EXP(M(7,9,10,11,12), M(7,10)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,4,5,14)),
+         EXP(M(7,9,10,11,12), M(7,9,11,12)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(2,4,5,14)),
+         EXP(M(7,9,10,11,12), M(7,9,11,12)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(2,4,5,15)),
+         EXP(M(7,9,10,11,12), M(7,9,11,12)),
+         SET(M(1,2,3,4,5,6,13,14,15), M()),
+         EXP(M(7,9,10,11,12), M(9,11,12)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,4,5,15)),
+         EXP(M(7,9,10,11,12), M(7,9,11,12)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(2,3,6,13,14)),
+         EXP(M(7,9,10,11,12), M(7,9,11,12)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,3,6,14)),
+         EXP(M(7,9,10,11,12), M(7)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,3,5,15)),
+         EXP(M(7,9,10,11,12), M(7,9)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(2,3,5,14)),
+         EXP(M(7,9,10,11,12), M(7,9,11)),
+         SET(M(1,2,3,4,5,6,13,14,15), M(1,2,4,5,6,13,14,15)),
+         EXP(M(7,9,10,11,12), M(7,10,12)),
+     ]),
+    # 238 — 3-to-8 decoder, outputs active HIGH, 138 pinout
+    # (Philips 74HC238): enabled iff /E1=0, /E2=0, E3=1.
+    ("PART", "238", "3-to-8 dec, act-H", 0,
+     M(1,2,3,4,5,6), M(7,9,10,11,12,13,14,15), None, False, [
+         SET(M(1,2,3,4,5,6), M(4,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M()),
+         SET(M(1,2,3,4,5,6), M(5,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M()),
+         SET(M(1,2,3,4,5,6), M()),
+         EXP(M(7,9,10,11,12,13,14,15), M()),
+         SET(M(1,2,3,4,5,6), M(6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(15)),
+         SET(M(1,2,3,4,5,6), M(1,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(14)),
+         SET(M(1,2,3,4,5,6), M(2,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(13)),
+         SET(M(1,2,3,4,5,6), M(1,2,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(12)),
+         SET(M(1,2,3,4,5,6), M(3,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(11)),
+         SET(M(1,2,3,4,5,6), M(1,3,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(10)),
+         SET(M(1,2,3,4,5,6), M(2,3,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(9)),
+         SET(M(1,2,3,4,5,6), M(1,2,3,6)),
+         EXP(M(7,9,10,11,12,13,14,15), M(7)),
+     ]),
+    # 259 — 8-bit addressable latch (Nexperia 74HC259):
+    # A0=1 A1=2 A2=3, Q0..Q7 = 4,5,6,7,9,10,11,12, D=13,
+    # /LE=14, /MR=15. /MR LOW + LE HIGH resets all; /MR LOW +
+    # /LE LOW is demux mode (addressed follows D, others LOW).
+    ("PART", "259", "8-bit addressable latch", 0,
+     M(1,2,3,13,14,15), M(4,5,6,7,9,10,11,12), None, False, [
+         SET(M(1,2,3,13,14,15), M()),
+         EXP(M(4,5,6,7,9,10,11,12), M()),
+         SET(M(1,2,3,13,14,15), M(2,13,15)),
+         EXP(M(4,5,6,7,9,10,11,12), M(6)),
+         SET(M(1,2,3,13,14,15), M(2,15)),
+         EXP(M(4,5,6,7,9,10,11,12), M()),
+         SET(M(1,2,3,13,14,15), M(2,13,15)),
+         EXP(M(4,5,6,7,9,10,11,12), M(6)),
+         SET(M(14), M(14)),
+         SET(M(1,2,3,13,14,15), M(2,14,15)),
+         EXP(M(4,5,6,7,9,10,11,12), M(6)),
+         SET(M(1,2,3,13,14,15), M(1,3,13,15)),
+         EXP(M(4,5,6,7,9,10,11,12), M(6,10)),
+         SET(M(1,2,3,13,14,15), M(1,13)),
+         EXP(M(4,5,6,7,9,10,11,12), M(5)),
+         SET(M(1,2,3,13,14,15), M(1)),
+         EXP(M(4,5,6,7,9,10,11,12), M()),
+     ]),
+    # 375 — quad D latch with Q and /Q (Hitachi HD74HC375):
+    # D = 1,7,9,15; Q = 3,5,11,13; /Q = 2,6,10,14; G12=4,
+    # G34=12, enables active HIGH (transparent while HIGH).
+    ("PART", "375", "quad D latch, dual out", 0,
+     M(1,4,7,9,12,15), M(2,3,5,6,10,11,13,14), None, False, [
+         SET(M(1,4,7,9,12,15), M(1,4,9,12)),
+         EXP(M(2,3,5,6,10,11,13,14), M(3,6,11,14)),
+         SET(M(1,4,7,9,12,15), M(4,7,12,15)),
+         EXP(M(2,3,5,6,10,11,13,14), M(2,5,10,13)),
+         SET(M(9,15), M(9,15)),
+         SET(M(4), M()),
+         EXP(M(2,3,5,6,10,11,13,14), M(2,5,11,13)),
+         SET(M(12), M()),
+         SET(M(4), M(4)),
+         SET(M(1,7), M(1)),
+         EXP(M(2,3,5,6,10,11,13,14), M(3,6,11,13)),
+         SET(M(4,12), M()),
+         SET(M(1,7,9,15), M()),
+         EXP(M(2,3,5,6,10,11,13,14), M(3,6,11,13)),
+     ]),
+    # 378 — hex D flip-flop, common clock + active-LOW enable
+    # (74HC378): /E=1, D = 3,4,6,11,13,14, CLK=9 (rising),
+    # Q = 2,5,7,10,12,15.
+    ("PART", "378", "hex D FF, enable", 0,
+     M(1,3,4,6,9,11,13,14), M(2,5,7,10,12,15), None, False, [
+         SET(M(1,3,4,6,9,11,13,14), M(3,6,13)),
+         PULSE(9, 1),
+         EXP(M(2,5,7,10,12,15), M(2,7,12)),
+         SET(M(1,3,4,6,9,11,13,14), M(1,4,11,14)),
+         PULSE(9, 1),
+         EXP(M(2,5,7,10,12,15), M(2,7,12)),
+         SET(M(1,3,4,6,9,11,13,14), M(4,11,14)),
+         PULSE(9, 1),
+         EXP(M(2,5,7,10,12,15), M(5,10,15)),
+         SET(M(1,3,4,6,9,11,13,14), M()),
+         PULSE(9, 1),
+         EXP(M(2,5,7,10,12,15), M()),
+     ]),
+    # 379 — quad D flip-flop with Q and /Q, common clock +
+    # active-LOW enable (74HC379): /E=1, D = 4,5,12,13,
+    # CLK=9 (rising), Q = 2,7,10,15, /Q = 3,6,11,14.
+    ("PART", "379", "quad D FF, dual out", 0,
+     M(1,4,5,9,12,13), M(2,3,6,7,10,11,14,15), None, False, [
+         SET(M(1,4,5,9,12,13), M(4,12)),
+         PULSE(9, 1),
+         EXP(M(2,3,6,7,10,11,14,15), M(2,6,10,14)),
+         SET(M(1,4,5,9,12,13), M(1,5,13)),
+         PULSE(9, 1),
+         EXP(M(2,3,6,7,10,11,14,15), M(2,6,10,14)),
+         SET(M(1,4,5,9,12,13), M(5,13)),
+         PULSE(9, 1),
+         EXP(M(2,3,6,7,10,11,14,15), M(3,7,11,15)),
+         SET(M(1,4,5,9,12,13), M()),
+         PULSE(9, 1),
+         EXP(M(2,3,6,7,10,11,14,15), M(3,6,11,14)),
+     ]),
+    # 399 — quad 2-input mux register (TI SN74LS399; LS-only
+    # in practice): S=1 selects source 1 (pins 3,6,11,14) when
+    # LOW, source 2 (pins 4,5,12,13) when HIGH; CLK=9 rising;
+    # Q = 2,7,10,15.
+    ("PART", "399", "quad mux register", 0,
+     M(1,3,4,5,6,9,11,12,13,14), M(2,7,10,15), None, False, [
+         SET(M(1,3,4,5,6,9,11,12,13,14), M(3,11)),
+         PULSE(9, 1),
+         EXP(M(2,7,10,15), M(2,10)),
+         SET(M(1,3,4,5,6,9,11,12,13,14), M(1,5,13)),
+         PULSE(9, 1),
+         EXP(M(2,7,10,15), M(7,15)),
+         SET(M(1,3,4,5,6,9,11,12,13,14), M(1,4,5,12,13)),
+         EXP(M(2,7,10,15), M(7,15)),
+         SET(M(1,3,4,5,6,9,11,12,13,14), M()),
+         PULSE(9, 1),
+         EXP(M(2,7,10,15), M()),
+     ]),
+    # ==== Batch B-74 (sequential) ====
+    # 107 — dual JK flip-flop, falling edge, async reset
+    # (Nexperia 74HC107): FF1 J=1 K=4 CP=12 /R=13 Q=3 /Q=2;
+    # FF2 J=8 K=11 CP=9 /R=10 Q=5 /Q=6.
+    ("PART", "107", "dual JK flip-flop", 1,
+     M(1,4,8,9,10,11,12,13), M(2,3,5,6), None, False, [
+         SET(M(1,4,8,9,10,11,12,13), M(9,10,12,13)),
+         SET(M(13), M()),
+         EXP(M(2,3), M(2)),
+         SET(M(13), M(13)),
+         SET(M(10), M()),
+         EXP(M(5,6), M(6)),
+         SET(M(10), M(10)),
+         SET(M(1,4,8,9,10,11,12,13), M(1,9,10,12,13)),
+         PULSE(12, 1),
+         EXP(M(2,3), M(3)),
+         SET(M(1,4,8,9,10,11,12,13), M(4,9,10,12,13)),
+         PULSE(12, 1),
+         EXP(M(2,3), M(2)),
+         SET(M(1,4,8,9,10,11,12,13), M(1,4,9,10,12,13)),
+         PULSE(12, 1),
+         EXP(M(2,3), M(3)),
+         PULSE(12, 1),
+         EXP(M(2,3), M(2)),
+         SET(M(1,4,8,9,10,11,12,13), M(8,9,10,12,13)),
+         PULSE(9, 1),
+         EXP(M(5,6), M(5)),
+         SET(M(1,4,8,9,10,11,12,13), M(9,10,11,12,13)),
+         PULSE(9, 1),
+         EXP(M(5,6), M(6)),
+         SET(M(1,4,8,9,10,11,12,13), M(8,9,10,11,12,13)),
+         PULSE(9, 1),
+         EXP(M(5,6), M(5)),
+     ]),
+    # 109 — dual J-/K flip-flop (the K pin is inverted),
+    # rising edge, async /SD and /RD (both LOW -> Q = /Q = 1)
+    # (Nexperia 74HC109): FF1 /RD=1 J=2 /K=3 CP=4 /SD=5
+    # Q=6 /Q=7; FF2 /RD=15 J=14 /K=13 CP=12 /SD=11 Q=10 /Q=9.
+    # (J, /K) at CP rising: (0,0)->0, (0,1)->hold,
+    # (1,0)->toggle, (1,1)->1.
+    ("PART", "109", "dual J-/K flip-flop", 0,
+     M(1,2,3,4,5,11,12,13,14,15), M(6,7,9,10), None, False, [
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(1,11,13,15)),
+         EXP(M(6,7), M(6)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(5,11,13,15)),
+         EXP(M(6,7), M(7)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(11,13,15)),
+         EXP(M(6,7), M(6,7)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(1,2,3,5,11,13,15)),
+         PULSE(4, 1),
+         EXP(M(6,7), M(6)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(1,3,5,11,13,15)),
+         PULSE(4, 1),
+         EXP(M(6,7), M(6)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(1,2,5,11,13,15)),
+         PULSE(4, 1),
+         EXP(M(6,7), M(7)),
+         PULSE(4, 1),
+         EXP(M(6,7), M(6)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(1,5,11,13,15)),
+         PULSE(4, 1),
+         EXP(M(6,7), M(7)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(1,3,5,15)),
+         EXP(M(9,10), M(10)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(1,3,5,11)),
+         EXP(M(9,10), M(9)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(1,3,5)),
+         EXP(M(9,10), M(9,10)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(1,3,5,11,13,14,15)),
+         PULSE(12, 1),
+         EXP(M(9,10), M(10)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(1,3,5,11,13,15)),
+         PULSE(12, 1),
+         EXP(M(9,10), M(10)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(1,3,5,11,14,15)),
+         PULSE(12, 1),
+         EXP(M(9,10), M(9)),
+         SET(M(1,2,3,4,5,11,12,13,14,15), M(1,3,5,11,15)),
+         PULSE(12, 1),
+         EXP(M(9,10), M(9)),
+     ]),
+    # 113 — dual JK flip-flop, falling edge, async preset only
+    # (ST 74HC113): FF1 CK=1 K=2 J=3 /PR=4 Q=5 /Q=6;
+    # FF2 CK=13 K=12 J=11 /PR=10 Q=9 /Q=8.
+    ("PART", "113", "dual JK, preset", 1,
+     M(1,2,3,4,10,11,12,13), M(5,6,8,9), None, False, [
+         SET(M(1,2,3,4,10,11,12,13), M(1,10,13)),
+         EXP(M(5,6), M(5)),
+         SET(M(4), M(4)),
+         SET(M(1,2,3,4,10,11,12,13), M(1,4,13)),
+         EXP(M(8,9), M(9)),
+         SET(M(10), M(10)),
+         SET(M(1,2,3,4,10,11,12,13), M(1,2,4,10,13)),
+         PULSE(1, 1),
+         EXP(M(5,6), M(6)),
+         SET(M(1,2,3,4,10,11,12,13), M(1,2,3,4,10,13)),
+         PULSE(1, 1),
+         EXP(M(5,6), M(5)),
+         PULSE(1, 1),
+         EXP(M(5,6), M(6)),
+         SET(M(1,2,3,4,10,11,12,13), M(1,3,4,10,13)),
+         PULSE(1, 1),
+         EXP(M(5,6), M(5)),
+         SET(M(1,2,3,4,10,11,12,13), M(1,4,10,12,13)),
+         PULSE(13, 1),
+         EXP(M(8,9), M(8)),
+         SET(M(1,2,3,4,10,11,12,13), M(1,4,10,11,12,13)),
+         PULSE(13, 1),
+         EXP(M(8,9), M(9)),
+     ]),
+    # 190 — presettable BCD up/down counter: the 191's pinout
+    # and vectors at modulus 10 (TI SCHS275E covers both parts
+    # in one document; MAX/MIN and /RCO are never asserted, as
+    # in the 191 entry).
+    ("COUNTER", "190", "counter 190", 0,
+     M(1,4,5,9,10,11,14,15), M(2,3,6,7,12,13), (3, 2, 6, 7), False, [
+         SET(M(1,4,5,9,10,11,14,15), M(4,5,11)),
+         SET(M(1,4,5,9,10,11,14,15), M(4,5,10,11,15)),
+         SET(M(11), M()),
+         SET(M(11), M(11)),
+         EXP(M(2,3,6,7), M(3,6)),
+         SET(M(14), M(14)),
+         SET(M(14), M()),
+         EXP(M(2,3,6,7), M(3,6)),
+         SET(M(1,4,5,9,10,11,14,15), M(4,5,11)),
+         SET(M(11), M()),
+         SET(M(11), M(11)),
+         EXP(M(2,3,6,7), M()),
+         SET(M(1,4,5,9,10,11,14,15), M(4,11)),
+         SET(M(1,4,5,9,10,11,14,15), M(11)),
+         CNT(14, 0, 10, 20),
+         SET(M(1,4,5,9,10,11,14,15), M(4,10,11,15)),
+         SET(M(1,4,5,9,10,11,14,15), M(4,5,10,11,15)),
+         SET(M(11), M()),
+         SET(M(11), M(11)),
+         EXP(M(2,3,6,7), M(3,6)),
+         SET(M(1,4,5,9,10,11,14,15), M(5,10,11,15)),
+         PULSE(14, 2),
+         EXP(M(2,3,6,7), M(2,3)),
+         SET(M(1,4,5,9,10,11,14,15), M(4,5,11)),
+     ]),
+    # 294 — programmable divider (ST M74HC294): program pins
+    # B=1 A=2 (value bits 2 and 1), C=15 (bit 4), D=14 (bit 8);
+    # TP=3 is an open-drain test-point mirror of Q and is never
+    # asserted; Q=7; CLK1=4 counts on rising edges while
+    # CLK2=5 is HIGH; /CLR=11. Program n -> Q divides by 2^n
+    # (n = 2..15; 0/1 inhibit). The divisors used (3, 4, 8)
+    # sit on single/symmetric program pins, so the vectors do
+    # not depend on the A/B pin order. Tri-flagged for TP.
+    ("PART", "294", "prog divider", 0,
+     M(1,2,4,5,11,14,15), M(3,7), None, True, [
+         SET(M(1,2,4,5,11,14,15), M(5)),
+         EXP(M(7), M()),
+         SET(M(1,2,4,5,11,14,15), M(1,2,5,11)),
+         PULSE(4, 4),
+         EXP(M(7), M(7)),
+         PULSE(4, 4),
+         EXP(M(7), M()),
+         SET(M(1,2,4,5,11,14,15), M(5,11,15)),
+         PULSE(4, 8),
+         EXP(M(7), M(7)),
+         PULSE(4, 8),
+         EXP(M(7), M()),
+         SET(M(1,2,4,5,11,14,15), M(5,11,14)),
+         PULSE(4, 128),
+         EXP(M(7), M(7)),
+         PULSE(4, 128),
+         EXP(M(7), M()),
+         SET(M(1,2,4,5,11,14,15), M(5)),
+         EXP(M(7), M()),
+     ]),
+    # 390 — dual decade counter (ST/TI/Hitachi agree):
+    # half 1 CKA=1 CLR=2 QA=3 CKB=4 QB=5 QC=6 QD=7; half 2
+    # CKA=15 CLR=14 QA=13 CKB=12 QB=11 QC=10 QD=9. Falling-edge
+    # clocks, CLR active HIGH async; each half is /2 (CKA->QA)
+    # plus /5 (CKB->QB,QC,QD).
+    ("PART", "390", "dual decade counter", 0,
+     M(1,2,4,12,14,15), M(3,5,6,7,9,10,11,13), None, False, [
+         SET(M(1,2,4,12,14,15), M(2,14)),
+         EXP(M(3,5,6,7,9,10,11,13), M()),
+         SET(M(1,2,4,12,14,15), M()),
+         PULSE(1, 1),
+         EXP(M(3,5,6,7), M(3)),
+         PULSE(1, 1),
+         EXP(M(3,5,6,7), M()),
+         PULSE(4, 1),
+         EXP(M(5,6,7), M(5)),
+         PULSE(4, 1),
+         EXP(M(5,6,7), M(6)),
+         PULSE(4, 2),
+         EXP(M(5,6,7), M(7)),
+         PULSE(4, 1),
+         EXP(M(5,6,7), M()),
+         SET(M(2), M(2)),
+         EXP(M(3,5,6,7), M()),
+         SET(M(2), M()),
+         PULSE(15, 1),
+         EXP(M(9,10,11,13), M(13)),
+         PULSE(15, 1),
+         EXP(M(9,10,11,13), M()),
+         PULSE(12, 1),
+         EXP(M(9,10,11), M(11)),
+         PULSE(12, 1),
+         EXP(M(9,10,11), M(10)),
+         PULSE(12, 2),
+         EXP(M(9,10,11), M(9)),
+         PULSE(12, 1),
+         EXP(M(9,10,11), M()),
+         SET(M(14), M(14)),
+         EXP(M(9,10,11,13), M()),
+         SET(M(14), M()),
+     ]),
+    # 590 — 8-bit counter with storage register, tri-state
+    # outputs (TI SN74HC590A): /CCLR=10 CCLK=11 /CCKEN=12
+    # RCLK=13 /OE=14; QA..QH = 1..7,9; /RCO=15 (LOW iff the
+    # counter is 255 while /CCKEN is LOW; /RCO is not
+    # tri-stated and is only asserted with /OE LOW).
+    ("PART", "590", "8-bit counter + reg", 0,
+     M(10,11,12,13,14), M(1,2,3,4,5,6,7,9,15), None, True, [
+         SET(M(10,11,12,13,14), M(12,13,14)),
+         EXPZ(M(1,2,3,4,5,6,7,9)),
+         SET(M(10,11,12,13,14), M(10,12,13,14)),
+         SET(M(12), M()),
+         PULSE(11, 3),
+         PULSE(13, 1),
+         SET(M(14), M()),
+         EXP(M(1,2,3,4,5,6,7,9,15), M(1,2,15)),
+         PULSE(11, 252),
+         EXP(M(15), M()),
+         PULSE(13, 1),
+         EXP(M(1,2,3,4,5,6,7,9,15), M(1,2,3,4,5,6,7,9)),
+         PULSE(11, 1),
+         EXP(M(15), M(15)),
+         SET(M(12), M(12)),
+         PULSE(11, 2),
+         PULSE(13, 1),
+         EXP(M(1,2,3,4,5,6,7,9,15), M(15)),
+     ]),
+    # 594 — 8-bit shift register with storage register
+    # (TI SN74HC594): /SRCLR=10 SRCLK=11 RCLK=12 /RCLR=13
+    # SER=14; QA=15 QB=1 QC=2 QD=3 QE=4 QF=5 QG=6 QH=7,
+    # QH' (shift-register QH, non-inverted) = 9. /SRCLR clears
+    # the shift register only; /RCLR the storage register only.
+    ("PART", "594", "SIPO shift + storage", 0,
+     M(10,11,12,13,14), M(1,2,3,4,5,6,7,9,15), None, False, [
+         SET(M(10,11,12,13,14), M(11,12)),
+         EXP(M(1,2,3,4,5,6,7,9,15), M()),
+         SET(M(10,11,12,13,14), M(10,12,13,14)),
+         PULSE(11, 3),
+         EXP(M(9), M()),
+         PULSE(12, 1),
+         EXP(M(1,2,3,4,5,6,7,9,15), M(1,2,15)),
+         SET(M(14), M()),
+         PULSE(11, 5),
+         EXP(M(9), M(9)),
+         EXP(M(1,2,3,4,5,6,7,15), M(1,2,15)),
+         PULSE(12, 1),
+         EXP(M(1,2,3,4,5,6,7,15), M(5,6,7)),
+         SET(M(10), M()),
+         EXP(M(9), M()),
+         EXP(M(1,2,3,4,5,6,7,15), M(5,6,7)),
+         SET(M(13), M()),
+         EXP(M(1,2,3,4,5,6,7,9,15), M()),
+     ]),
+    # 597 — 8-bit storage + shift register, parallel inputs
+    # A=15 B=1 C=2 D=3 E=4 F=5 G=6 H=7; QH=9 is the only
+    # output; /SRCLR=10 SRCLK=11 RCLK=12 /SRLOAD=13 SER=14.
+    # RCLK rising latches A..H into the storage register;
+    # /SRLOAD LOW (level) transfers storage -> shift;
+    # /SRCLR LOW clears the shift register while /SRLOAD is
+    # HIGH (both LOW is never vectored — indeterminate on the
+    # real part).
+    ("PART", "597", "PISO shift + storage", 0,
+     M(1,2,3,4,5,6,7,10,11,12,13,14,15), M(9), None, False, [
+         SET(M(1,2,3,4,5,6,7,10,11,12,13,14,15), M(11,12,13)),
+         EXP(M(9), M()),
+         SET(M(1,2,3,4,5,6,7,10,11,12,13,14,15), M(2,3,6,10,11,12,13,15)),
+         PULSE(12, 1),
+         SET(M(13), M()),
+         EXP(M(9), M()),
+         SET(M(13), M(13)),
+         PULSE(11, 1),
+         EXP(M(9), M(9)),
+         PULSE(11, 1),
+         EXP(M(9), M()),
+         PULSE(11, 1),
+         EXP(M(9), M()),
+         PULSE(11, 1),
+         EXP(M(9), M(9)),
+         PULSE(11, 1),
+         EXP(M(9), M(9)),
+         PULSE(11, 1),
+         EXP(M(9), M()),
+         PULSE(11, 1),
+         EXP(M(9), M(9)),
+         SET(M(14), M(14)),
+         PULSE(11, 8),
+         EXP(M(9), M(9)),
+         SET(M(10), M()),
+         EXP(M(9), M()),
+     ]),
+    # 40102 / 40103 — presettable down counters (Philips/ST/
+    # Toshiba agree): CP=1 /MR=2 /TE=3, jam P0..P7 =
+    # 4,5,6,7,10,11,12,13, /PL=9, /TC=14, /PE=15. /MR LOW sets
+    # MAX asynchronously (255 binary / 99 BCD); /PL LOW loads
+    # the jam value asynchronously; /PE LOW presets
+    # synchronously on the CP rising edge; /TC is LOW at zero
+    # count. The split is the modulus: jam 0x10 counts 16 on
+    # the binary 40103 but 10 on the BCD 40102 (tens digit 1).
+    ("PART", "40102", "down counter, BCD", 0,
+     M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(14), None, False, [
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(3,9,15)),
+         EXP(M(14), M(14)),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(2,3,9,10,15)),
+         SET(M(9), M()),
+         EXP(M(14), M(14)),
+         SET(M(9), M(9)),
+         SET(M(3), M()),
+         PULSE(1, 9),
+         EXP(M(14), M(14)),
+         PULSE(1, 1),
+         EXP(M(14), M()),
+         PULSE(1, 1),
+         EXP(M(14), M(14)),
+         SET(M(3), M(3)),
+         PULSE(1, 3),
+         EXP(M(14), M(14)),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(2,4,6,9)),
+         PULSE(1, 1),
+         SET(M(15), M(15)),
+         PULSE(1, 5),
+         EXP(M(14), M()),
+     ]),
+    ("PART", "40103", "down counter, bin", 0,
+     M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(14), None, False, [
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(3,9,15)),
+         EXP(M(14), M(14)),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(2,3,9,10,15)),
+         SET(M(9), M()),
+         EXP(M(14), M(14)),
+         SET(M(9), M(9)),
+         SET(M(3), M()),
+         PULSE(1, 15),
+         EXP(M(14), M(14)),
+         PULSE(1, 1),
+         EXP(M(14), M()),
+         PULSE(1, 1),
+         EXP(M(14), M(14)),
+         SET(M(3), M(3)),
+         PULSE(1, 3),
+         EXP(M(14), M(14)),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(2,4,6,9)),
+         PULSE(1, 1),
+         SET(M(15), M(15)),
+         PULSE(1, 5),
+         EXP(M(14), M()),
+     ]),
+    # ---- Batch B-CD (catalogue completion) ----
+    # CD4001B quad NOR, CD quad-gate layout (map 1).
+    gate_entry("CD", "4001", "quad NOR", 1,
+               [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
+               lambda b: 0 if any(b) else 1),
+    # CD4002B dual 4-input NOR, CD4012B pinout.
+    gate_entry("CD", "4002", "dual 4-in NOR", 1,
+               [((2, 3, 4, 5), 1), ((9, 10, 11, 12), 13)],
+               lambda b: 0 if any(b) else 1),
+    # CD4072B dual 4-input OR, CD4012B pinout.
+    gate_entry("CD", "4072", "dual 4-in OR", 1,
+               [((2, 3, 4, 5), 1), ((9, 10, 11, 12), 13)],
+               lambda b: 1 if any(b) else 0),
+    # CD4073B triple 3-input AND, CD4023B pinout.
+    gate_entry("CD", "4073", "triple 3-in AND", 1,
+               [((1, 2, 8), 9), ((3, 4, 5), 6), ((11, 12, 13), 10)],
+               lambda b: 1 if all(b) else 0),
+    # CD4078B 8-input NOR/OR (NOR out pin 1, OR out pin 13,
+    # DIP-14 CD power, map 1).
+    ("CD", "4078", "8-in NOR/OR", 1,
+     M(2,3,4,5,9,10,11,12), M(1,13), None, False, [
+         SET(M(2,3,4,5,9,10,11,12), M()),
+         EXP(M(1,13), M(1)),
+         SET(M(2,3,4,5,9,10,11,12), M(2)),
+         EXP(M(1,13), M(13)),
+         SET(M(2,3,4,5,9,10,11,12), M(3)),
+         EXP(M(1,13), M(13)),
+         SET(M(2,3,4,5,9,10,11,12), M(4)),
+         EXP(M(1,13), M(13)),
+         SET(M(2,3,4,5,9,10,11,12), M(5)),
+         EXP(M(1,13), M(13)),
+         SET(M(2,3,4,5,9,10,11,12), M(9)),
+         EXP(M(1,13), M(13)),
+         SET(M(2,3,4,5,9,10,11,12), M(10)),
+         EXP(M(1,13), M(13)),
+         SET(M(2,3,4,5,9,10,11,12), M(11)),
+         EXP(M(1,13), M(13)),
+         SET(M(2,3,4,5,9,10,11,12), M(12)),
+         EXP(M(1,13), M(13)),
+         SET(M(2,3,4,5,9,10,11,12), M(2,3,4,5,9,10,11,12)),
+         EXP(M(1,13), M(13)),
+     ]),
+    # CD4008B 4-bit full adder (four agreeing sources; A4=1,
+    # B3=2, A3=3, B2=4, A2=5, B1=6, A1=7, CIN=9, S1..S4 =
+    # 10..13, COUT=14, B4=15).
+    ("CD", "4008", "4-bit full adder", 0,
+     M(1,2,3,4,5,6,7,9,15), M(10,11,12,13,14), None, False,
+     _sum_steps([(0, 0, 0), (1, 1, 0), (15, 1, 0), (15, 15, 0),
+                 (15, 15, 1), (5, 3, 0), (9, 7, 1), (8, 8, 0),
+                 (10, 5, 1), (0, 0, 1), (3, 12, 0), (7, 9, 0),
+                 (6, 4, 1), (12, 3, 0)],
+                (7, 5, 3, 1), (6, 4, 2, 15), 9,
+                (10, 11, 12, 13), 14, False)),
+    # CD4019B quad AND-OR select (D = A.Ka + B.Kb per bit;
+    # Renesas CD4019BMS pinout).
+    ("CD", "4019", "quad AND-OR select", 0,
+     M(1,2,3,4,5,6,7,9,14,15), M(10,11,12,13), None, False, [
+         SET(M(1,2,3,4,5,6,7,9,14,15), M(1,2,5,6,9)),
+         EXP(M(10,11,12,13), M(10,12)),
+         SET(M(1,2,3,4,5,6,7,9,14,15), M(3,4,7,9,15)),
+         EXP(M(10,11,12,13), M(11,13)),
+         SET(M(1,2,3,4,5,6,7,9,14,15), M(1,2,5,6,14)),
+         EXP(M(10,11,12,13), M(11,13)),
+         SET(M(1,2,3,4,5,6,7,9,14,15), M(2,4,5,6,7,14,15)),
+         EXP(M(10,11,12,13), M(10,11)),
+         SET(M(1,2,3,4,5,6,7,9,14,15), M(1,2,3,4,5,6,7,15)),
+         EXP(M(10,11,12,13), M()),
+         SET(M(1,2,3,4,5,6,7,9,14,15), M(1,2,5,6,9,14)),
+         EXP(M(10,11,12,13), M(10,11,12,13)),
+         SET(M(1,2,3,4,5,6,7,9,14,15), M(9,14)),
+         EXP(M(10,11,12,13), M()),
+     ]),
+    # CD4022B octal counter/divider (Q0..Q7 = 2,1,3,7,11,4,5,
+    # 10; CO = 12, HIGH for counts 0-3; CLK 14 rising, INH 13,
+    # RST 15 HIGH).
+    ("CD", "4022", "octal counter/divider", 0,
+     M(13,14,15), M(1,2,3,4,5,7,10,11,12), None, False, [
+         SET(M(13,14,15), M(15)),
+         EXP(M(1,2,3,4,5,7,10,11,12), M(2,12)),
+         SET(M(15), M()),
+         PULSE(14, 1),
+         EXP(M(1,2,3,4,5,7,10,11,12), M(1,12)),
+         PULSE(14, 1),
+         EXP(M(1,2,3,4,5,7,10,11,12), M(3,12)),
+         PULSE(14, 1),
+         EXP(M(1,2,3,4,5,7,10,11,12), M(7,12)),
+         PULSE(14, 1),
+         EXP(M(1,2,3,4,5,7,10,11,12), M(11)),
+         PULSE(14, 1),
+         EXP(M(1,2,3,4,5,7,10,11,12), M(4)),
+         PULSE(14, 2),
+         EXP(M(1,2,3,4,5,7,10,11,12), M(10)),
+         PULSE(14, 1),
+         EXP(M(1,2,3,4,5,7,10,11,12), M(2,12)),
+         SET(M(13), M(13)),
+         PULSE(14, 1),
+         EXP(M(1,2,3,4,5,7,10,11,12), M(2,12)),
+         SET(M(13), M()),
+     ]),
+    # CD4024B 7-stage ripple counter, DIP-14 CD power (map 1):
+    # CLK 1 falling, RST 2 HIGH; Q1..Q7 = 12,11,9,6,5,3,13.
+    ("CD", "4024", "7-stage ripple ctr", 1,
+     M(1,2), M(3,5,6,9,11,12,13), None, False, [
+         SET(M(1,2), M(2)),
+         EXP(M(3,5,6,9,11,12,13), M()),
+         SET(M(2), M()),
+         PULSE(1, 1),
+         EXP(M(3,5,6,9,11,12,13), M(12)),
+         PULSE(1, 1),
+         EXP(M(3,5,6,9,11,12,13), M(11)),
+         PULSE(1, 2),
+         EXP(M(3,5,6,9,11,12,13), M(9)),
+         PULSE(1, 4),
+         EXP(M(3,5,6,9,11,12,13), M(6)),
+         PULSE(1, 8),
+         EXP(M(3,5,6,9,11,12,13), M(5)),
+         PULSE(1, 16),
+         EXP(M(3,5,6,9,11,12,13), M(3)),
+         PULSE(1, 32),
+         EXP(M(3,5,6,9,11,12,13), M(13)),
+         SET(M(2), M(2)),
+         EXP(M(3,5,6,9,11,12,13), M()),
+         SET(M(2), M()),
+     ]),
+    # CD4027B dual JK, set/reset active HIGH (TI SCHS032D).
+    # FF1: S9 R12 J10 K11 CLK13 -> Q15 /Q14; FF2: S7 R4 J6 K5
+    # CLK3 -> Q1 /Q2. S and R both HIGH give Q = /Q = HIGH.
+    ("CD", "4027", "dual JK flip-flop", 0,
+     M(3,4,5,6,7,9,10,11,12,13), M(1,2,14,15), None, False, [
+         SET(M(3,4,5,6,7,9,10,11,12,13), M(7,9)),
+         EXP(M(1,2,14,15), M(1,15)),
+         SET(M(3,4,5,6,7,9,10,11,12,13), M(4,12)),
+         EXP(M(1,2,14,15), M(2,14)),
+         SET(M(3,4,5,6,7,9,10,11,12,13), M(4,7,9,12)),
+         EXP(M(1,2,14,15), M(1,2,14,15)),
+         SET(M(3,4,5,6,7,9,10,11,12,13), M(4,12)),
+         EXP(M(1,2,14,15), M(2,14)),
+         SET(M(3,4,5,6,7,9,10,11,12,13), M(5,6,10,11)),
+         PULSE(13, 1),
+         PULSE(3, 1),
+         EXP(M(1,2,14,15), M(1,15)),
+         PULSE(13, 1),
+         PULSE(3, 1),
+         EXP(M(1,2,14,15), M(2,14)),
+         SET(M(3,4,5,6,7,9,10,11,12,13), M(6,10)),
+         PULSE(13, 1),
+         PULSE(3, 1),
+         EXP(M(1,2,14,15), M(1,15)),
+         SET(M(3,4,5,6,7,9,10,11,12,13), M(5,11)),
+         PULSE(13, 1),
+         PULSE(3, 1),
+         EXP(M(1,2,14,15), M(2,14)),
+         SET(M(3,4,5,6,7,9,10,11,12,13), M(4,12)),
+         SET(M(3,4,5,6,7,9,10,11,12,13), M()),
+     ]),
+    # CD4048B multifunction gate (TI SCHS045): vectors from
+    # the datasheet logic diagram (_mfg4048_steps); Kd (pin 2)
+    # LOW releases the output -> tri-flag entry.
+    ("CD", "4048", "multifunction gate", 0,
+     M(2,3,4,5,6,7,9,10,11,12,13,14,15), M(1), None, True,
+     _mfg4048_steps()),
+    # CD4099B 8-bit addressable latch; CD4724B is the same
+    # pinout and function (TI: "CD4724B NOT RECOMMENDED FOR
+    # NEW DESIGNS, SEE CD4099B") -> one entry, fold in the
+    # label. Q0..Q7 = 9..15,1; RESET 2 HIGH, DATA 3, WRITE
+    # DISABLE 4 (write while LOW), A0..A2 = 5,6,7.
+    ("CD", "4099", "8-bit latch /4724", 0,
+     M(2,3,4,5,6,7), M(1,9,10,11,12,13,14,15), None, False, [
+         SET(M(2,3,4,5,6,7), M(2,4)),
+         EXP(M(1,9,10,11,12,13,14,15), M()),
+         SET(M(2,3,4,5,6,7), M(3,4,5,7)),
+         SET(M(4), M()),
+         EXP(M(1,9,10,11,12,13,14,15), M(14)),
+         SET(M(2,3,4,5,6,7), M(4,5,7)),
+         SET(M(4), M()),
+         EXP(M(1,9,10,11,12,13,14,15), M()),
+         SET(M(2,3,4,5,6,7), M(3,4,5,7)),
+         SET(M(4), M()),
+         EXP(M(1,9,10,11,12,13,14,15), M(14)),
+         SET(M(4), M(4)),
+         SET(M(2,3,4,5,6,7), M(4,5,7)),
+         EXP(M(1,9,10,11,12,13,14,15), M(14)),
+         SET(M(2,3,4,5,6,7), M(2,3,6)),
+         EXP(M(1,9,10,11,12,13,14,15), M(11)),
+         SET(M(2,3,4,5,6,7), M(2,6)),
+         EXP(M(1,9,10,11,12,13,14,15), M()),
+         SET(M(2,3,4,5,6,7), M(2,4)),
+         EXP(M(1,9,10,11,12,13,14,15), M()),
+     ]),
+    # CD4512B 8-channel data selector (National TL/F/5993):
+    # X0..X7 = 1..7,9; INH 10, A/B/C = 11/12/13, Z = 14,
+    # DIS 15 (HIGH releases Z) -> tri-flag entry.
+    ("CD", "4512", "8-ch data selector", 0,
+     M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(14), None, True, [
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(1)),
+         EXP(M(14), M(14)),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M()),
+         EXP(M(14), M()),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(2,11)),
+         EXP(M(14), M(14)),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(3,12)),
+         EXP(M(14), M(14)),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(4,11,12)),
+         EXP(M(14), M(14)),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(5,13)),
+         EXP(M(14), M(14)),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(6,11,13)),
+         EXP(M(14), M(14)),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(7,12,13)),
+         EXP(M(14), M(14)),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(9,11,12,13)),
+         EXP(M(14), M(14)),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(11,12,13)),
+         EXP(M(14), M()),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(1,10)),
+         EXP(M(14), M()),
+         SET(M(1,2,3,4,5,6,7,9,10,11,12,13,15), M(1,15)),
+         EXPZ(M(14)),
+     ]),
+    # CD4522B programmable BCD down counter (TI SCHS079C):
+    # Q3=1, P3=2, PE=3, INH=4, P0=5, CLK=6, Q0=7, Q1=9,
+    # RES=10, P1=11, "0" out=12, CF=13, P2=14, Q2=15.
+    # CF is tied HIGH (single-stage); the wrap out of 0
+    # splits BCD (4522 -> 9) from binary (4526 -> 15).
+    ("CD", "4522", "down counter, BCD", 0,
+     M(2,3,4,5,6,10,11,13,14), M(1,7,9,12,15), None, False, [
+         SET(M(2,3,4,5,6,10,11,13,14), M(10,13)),
+         EXP(M(1,7,9,12,15), M(12)),
+         SET(M(10,13), M(13)),
+         SET(M(2,3,4,5,6,10,11,13,14), M(2,3,5,13)),
+         EXP(M(1,7,9,12,15), M(1,7)),
+         SET(M(3), M()),
+         PULSE(6, 1),
+         EXP(M(1,7,9,12,15), M(1)),
+         PULSE(6, 1),
+         EXP(M(1,7,9,12,15), M(7,9,15)),
+         PULSE(6, 2),
+         EXP(M(1,7,9,12,15), M(7,15)),
+         PULSE(6, 4),
+         EXP(M(1,7,9,12,15), M(7)),
+         PULSE(6, 1),
+         EXP(M(1,7,9,12,15), M(12)),
+         PULSE(6, 1),
+         EXP(M(1,7,9,12,15), M(1,7)),
+         SET(M(4), M(4)),
+         PULSE(6, 1),
+         EXP(M(1,7,9,12,15), M(1,7)),
+         SET(M(4), M()),
+     ]),
+    # CD4526B: same pinout, binary modulus (wraps 0 -> 15).
+    ("CD", "4526", "down counter, bin", 0,
+     M(2,3,4,5,6,10,11,13,14), M(1,7,9,12,15), None, False, [
+         SET(M(2,3,4,5,6,10,11,13,14), M(10,13)),
+         EXP(M(1,7,9,12,15), M(12)),
+         SET(M(10,13), M(13)),
+         SET(M(2,3,4,5,6,10,11,13,14), M(2,3,5,13)),
+         EXP(M(1,7,9,12,15), M(1,7)),
+         SET(M(3), M()),
+         PULSE(6, 1),
+         EXP(M(1,7,9,12,15), M(1)),
+         PULSE(6, 1),
+         EXP(M(1,7,9,12,15), M(7,9,15)),
+         PULSE(6, 2),
+         EXP(M(1,7,9,12,15), M(7,15)),
+         PULSE(6, 4),
+         EXP(M(1,7,9,12,15), M(7)),
+         PULSE(6, 1),
+         EXP(M(1,7,9,12,15), M(12)),
+         PULSE(6, 1),
+         EXP(M(1,7,9,12,15), M(1,7,9,15)),
+         SET(M(4), M(4)),
+         PULSE(6, 1),
+         EXP(M(1,7,9,12,15), M(1,7,9,15)),
+         SET(M(4), M()),
+     ]),
+    # CD4532B priority encoder, all active HIGH (TI SCHS082C):
+    # D4..D7 = 1..4, EI = 5, Q2/Q1 = 6/7, Q0 = 9, D0..D3 =
+    # 10..13, GS = 14, EO = 15.
+    ("CD", "4532", "priority encoder", 0,
+     M(1,2,3,4,5,10,11,12,13), M(6,7,9,14,15), None, False, [
+         SET(M(1,2,3,4,5,10,11,12,13), M()),
+         EXP(M(6,7,9,14,15), M()),
+         SET(M(1,2,3,4,5,10,11,12,13), M(5)),
+         EXP(M(6,7,9,14,15), M(15)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(5,10)),
+         EXP(M(6,7,9,14,15), M(14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(5,11)),
+         EXP(M(6,7,9,14,15), M(9,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(5,12)),
+         EXP(M(6,7,9,14,15), M(7,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(5,13)),
+         EXP(M(6,7,9,14,15), M(7,9,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(1,5)),
+         EXP(M(6,7,9,14,15), M(6,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(2,5)),
+         EXP(M(6,7,9,14,15), M(6,9,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(3,5)),
+         EXP(M(6,7,9,14,15), M(6,7,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(4,5)),
+         EXP(M(6,7,9,14,15), M(6,7,9,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(2,5,12)),
+         EXP(M(6,7,9,14,15), M(6,9,14)),
+         SET(M(1,2,3,4,5,10,11,12,13), M(4)),
+         EXP(M(6,7,9,14,15), M()),
+     ]),
+    # CD4560B BCD adder: A = pins (15,1,3,5), B = (14,2,4,6),
+    # CI = 7, S = (13,12,11,10), CO = 9.
+    ("CD", "4560", "BCD adder", 0,
+     M(1,2,3,4,5,6,7,14,15), M(9,10,11,12,13), None, False,
+     _sum_steps([(0, 0, 0), (1, 1, 0), (5, 3, 0), (9, 1, 0),
+                 (9, 9, 1), (8, 8, 0), (4, 5, 1), (9, 0, 1),
+                 (2, 7, 0), (6, 6, 0)],
+                (15, 1, 3, 5), (14, 2, 4, 6), 7,
+                (13, 12, 11, 10), 9, True)),
+    # ---- Batch C (irregular power maps) ----
+    # 74HC73 dual JK, negative edge, /R clear (map 3: VCC
+    # pin 4, GND pin 11). FF1: CP1 /R2 K3 J14 -> Q12 /Q13;
+    # FF2: CP5 /R6 K10 J7 -> Q9 /Q8.
+    ("PART", "73", "dual JK flip-flop", 3,
+     M(1,2,3,5,6,7,10,14), M(8,9,12,13), None, False, [
+         SET(M(1,2,3,5,6,7,10,14), M()),
+         EXP(M(8,9,12,13), M(8,13)),
+         SET(M(2,6), M(2,6)),
+         SET(M(1,2,3,5,6,7,10,14), M(2,3,6,7,10,14)),
+         PULSE(1, 1),
+         PULSE(5, 1),
+         EXP(M(8,9,12,13), M(9,12)),
+         PULSE(1, 1),
+         PULSE(5, 1),
+         EXP(M(8,9,12,13), M(8,13)),
+         SET(M(1,2,3,5,6,7,10,14), M(2,6,7,14)),
+         PULSE(1, 1),
+         PULSE(5, 1),
+         EXP(M(8,9,12,13), M(9,12)),
+         SET(M(1,2,3,5,6,7,10,14), M(2,3,6,10)),
+         PULSE(1, 1),
+         PULSE(5, 1),
+         EXP(M(8,9,12,13), M(8,13)),
+         SET(M(1,2,3,5,6,7,10,14), M(2,6,7,14)),
+         PULSE(1, 1),
+         PULSE(5, 1),
+         EXP(M(8,9,12,13), M(9,12)),
+         SET(M(2,6), M()),
+         EXP(M(8,9,12,13), M(8,13)),
+         SET(M(2,6), M(2,6)),
+     ]),
+    # 74HC77 quad D latch (map 3: VCC pin 4, GND pin 11 -
+    # Hitachi HD74HC77 / ST M74HC77 / Renesas HD74LS77 all
+    # agree; the catalogue audit's standard-map filing was
+    # wrong, the firmware map table was right). D = 1,2,5,6
+    # -> Q = 14,13,9,8; G12 = 12 (bits 1-2), G34 = 3.
+    ("PART", "77", "quad D latch", 3,
+     M(1,2,3,5,6,12), M(8,9,13,14), None, False, [
+         SET(M(1,2,3,5,6,12), M(1,3,5,12)),
+         EXP(M(8,9,13,14), M(9,14)),
+         SET(M(1,2,3,5,6,12), M(2,3,6,12)),
+         EXP(M(8,9,13,14), M(8,13)),
+         SET(M(5), M(5)),
+         SET(M(3), M()),
+         EXP(M(8,9,13,14), M(8,9,13)),
+         SET(M(12), M()),
+         SET(M(3), M(3)),
+         SET(M(1,2), M(1)),
+         EXP(M(8,9,13,14), M(8,9,13)),
+         SET(M(12), M(12)),
+         EXP(M(8,9,13,14), M(8,9,14)),
+     ]),
+    # 74HC78 dual JK with common clock/clear (map 3). CK = 1,
+    # /CLR = 5 (common); FF1: /PR 2, J 3, K 14 -> Q13 /Q12;
+    # FF2: /PR 6, K 7, J 10 -> Q8 /Q9. Negative edge; /PR
+    # and /CLR both LOW give Q = /Q = HIGH. Same fingerprint
+    # as the 73 - the vectors split them: pin 5 is a clock
+    # there, the common clear here; pin 2 resets FF1 there,
+    # presets it here.
+    ("PART", "78", "dual JK, preset", 3,
+     M(1,2,3,5,6,7,10,14), M(8,9,12,13), None, False, [
+         SET(M(1,2,3,5,6,7,10,14), M()),
+         EXP(M(8,9,12,13), M(9,12)),
+         SET(M(5), M(5)),
+         EXP(M(8,9,12,13), M(8,13)),
+         SET(M(2,6), M(2,6)),
+         SET(M(5), M()),
+         EXP(M(8,9,12,13), M(9,12)),
+         SET(M(5), M(5)),
+         SET(M(2,5,6), M()),
+         EXP(M(8,9,12,13), M(8,9,12,13)),
+         SET(M(2,6), M(2,6)),
+         EXP(M(8,9,12,13), M(9,12)),
+         SET(M(5), M(5)),
+         SET(M(1,2,3,5,6,7,10,14), M(2,3,5,6,7,10,14)),
+         PULSE(1, 1),
+         EXP(M(8,9,12,13), M(8,13)),
+         PULSE(1, 1),
+         EXP(M(8,9,12,13), M(9,12)),
+         SET(M(1,2,3,5,6,7,10,14), M(2,3,5,6,10)),
+         PULSE(1, 1),
+         EXP(M(8,9,12,13), M(8,13)),
+         SET(M(1,2,3,5,6,7,10,14), M(2,5,6,7,14)),
+         PULSE(1, 1),
+         EXP(M(8,9,12,13), M(9,12)),
+     ]),
+    # 74HC76 dual JK with preset and clear (map 5: VCC
+    # pin 5, GND pin 13). FF1: CK1 /PR2 /CLR3 J4 K16 ->
+    # Q15 /Q14; FF2: CK6 /PR7 /CLR8 J9 K12 -> Q11 /Q10.
+    # Negative edge; /PR and /CLR both LOW give Q = /Q = 1.
+    ("PART", "76", "dual JK, preset/clr", 5,
+     M(1,2,3,4,6,7,8,9,12,16), M(10,11,14,15), None, False, [
+         SET(M(1,2,3,4,6,7,8,9,12,16), M(2,7)),
+         EXP(M(10,11,14,15), M(10,14)),
+         SET(M(2,3,7,8), M(2,3,7,8)),
+         SET(M(1,2,3,4,6,7,8,9,12,16), M(3,8)),
+         EXP(M(10,11,14,15), M(11,15)),
+         SET(M(2,3,7,8), M(2,3,7,8)),
+         SET(M(1,2,3,4,6,7,8,9,12,16), M()),
+         EXP(M(10,11,14,15), M(10,11,14,15)),
+         SET(M(1,2,3,4,6,7,8,9,12,16), M(2,7)),
+         EXP(M(10,11,14,15), M(10,14)),
+         SET(M(1,2,3,4,6,7,8,9,12,16), M(2,3,4,7,8,9,12,16)),
+         PULSE(1, 1),
+         PULSE(6, 1),
+         EXP(M(10,11,14,15), M(11,15)),
+         PULSE(1, 1),
+         PULSE(6, 1),
+         EXP(M(10,11,14,15), M(10,14)),
+         SET(M(1,2,3,4,6,7,8,9,12,16), M(2,3,4,7,8,9)),
+         PULSE(1, 1),
+         PULSE(6, 1),
+         EXP(M(10,11,14,15), M(11,15)),
+         SET(M(1,2,3,4,6,7,8,9,12,16), M(2,3,7,8,12,16)),
+         PULSE(1, 1),
+         PULSE(6, 1),
+         EXP(M(10,11,14,15), M(10,14)),
+     ]),
+    # 74HC90 decade counter (map 4: VCC pin 5, GND pin 10):
+    # CKB = 1 (divide-by-5 clock), R0 = 2,3 (AND), R9 = 6,7
+    # (AND, set-to-9), QC = 8, QB = 9, QD = 11, QA = 12,
+    # CKA = 14 (divide-by-2 clock). Negative edges. The two
+    # sections are tested separately (the QA -> CKB cascade
+    # wire is external to the chip).
+    ("PART", "90", "decade counter", 4,
+     M(1,2,3,6,7,14), M(8,9,11,12), None, False, [
+         SET(M(1,2,3,6,7,14), M(2,3)),
+         EXP(M(8,9,11,12), M()),
+         SET(M(2,3), M()),
+         PULSE(14, 1),
+         EXP(M(8,9,11,12), M(12)),
+         PULSE(14, 1),
+         EXP(M(8,9,11,12), M()),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(9)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(8)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(8,9)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(11)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M()),
+         SET(M(6,7), M(6,7)),
+         EXP(M(8,9,11,12), M(11,12)),
+         SET(M(6,7), M()),
+         SET(M(2,3), M(2,3)),
+         EXP(M(8,9,11,12), M()),
+         SET(M(2,3), M()),
+     ]),
+    # 74LS92 divide-by-12 counter (map 4; no HC version
+    # exists - LS only, the composed HC name never occurs
+    # on real hardware): CKB = 1 (divide-by-6 clock),
+    # R0 = 6,7 (AND), QD = 8, QC = 9, QB = 11, QA = 12,
+    # CKA = 14. Negative edges.
+    ("PART", "92", "divide-by-12 ctr", 4,
+     M(1,6,7,14), M(8,9,11,12), None, False, [
+         SET(M(1,6,7,14), M(6,7)),
+         EXP(M(8,9,11,12), M()),
+         SET(M(6,7), M()),
+         PULSE(14, 1),
+         EXP(M(8,9,11,12), M(12)),
+         PULSE(14, 1),
+         EXP(M(8,9,11,12), M()),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(11)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(9)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(9,11)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(8)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(8,11)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M()),
+         SET(M(6,7), M(6,7)),
+         EXP(M(8,9,11,12), M()),
+         SET(M(6,7), M()),
+     ]),
+    # 74HC93 binary counter (map 4): CP1 = 1 (divide-by-8
+    # clock), MR = 2,3 (AND), QC = 8, QB = 9, QD = 11,
+    # QA = 12, CP0 = 14 (divide-by-2 clock). Negative edges.
+    ("PART", "93", "binary counter", 4,
+     M(1,2,3,14), M(8,9,11,12), None, False, [
+         SET(M(1,2,3,14), M(2,3)),
+         EXP(M(8,9,11,12), M()),
+         SET(M(2,3), M()),
+         PULSE(14, 1),
+         EXP(M(8,9,11,12), M(12)),
+         PULSE(14, 1),
+         EXP(M(8,9,11,12), M()),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(9)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(8)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(8,9)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M(11)),
+         PULSE(1, 3),
+         EXP(M(8,9,11,12), M(8,9,11)),
+         PULSE(1, 1),
+         EXP(M(8,9,11,12), M()),
+         SET(M(2,3), M(2,3)),
+         EXP(M(8,9,11,12), M()),
+         SET(M(2,3), M()),
+     ]),
+    # 74HC95 4-bit shift register (map 1, standard DIP-14):
+    # SER = 1, A..D = 2..5, MODE = 6, CK2 = 8 (parallel
+    # load, MODE HIGH), CK1 = 9 (shift right, MODE LOW),
+    # QD = 10, QC = 11, QB = 12, QA = 13. Falling edges.
+    ("PART", "95", "4-bit shift register", 1,
+     M(1,2,3,4,5,6,8,9), M(10,11,12,13), None, False, [
+         SET(M(1,2,3,4,5,6,8,9), M(2,4,6)),
+         PULSE(8, 1),
+         EXP(M(10,11,12,13), M(11,13)),
+         SET(M(1,2,3,4,5,6,8,9), M(1)),
+         PULSE(9, 1),
+         EXP(M(10,11,12,13), M(10,12,13)),
+         SET(M(1), M()),
+         PULSE(9, 1),
+         EXP(M(10,11,12,13), M(11,12)),
+         SET(M(1,2,3,4,5,6,8,9), M(2,3,4,5,6)),
+         PULSE(8, 1),
+         EXP(M(10,11,12,13), M(10,11,12,13)),
+         SET(M(1,2,3,4,5,6,8,9), M(6)),
+         PULSE(8, 1),
+         EXP(M(10,11,12,13), M()),
+     ]),
+    # 74HC75 quad D latch (map 7: VCC pin 5, GND pin 12):
+    # D = 2,3,6,7 -> Q = 16,15,10,9 and /Q = 1,14,11,8;
+    # LE12 = 13 (bits 1-2), LE34 = 4 (bits 3-4), active
+    # HIGH. Same discipline as the 375: enables and data
+    # never change in the same SET.
+    ("PART", "75", "quad D latch", 7,
+     M(2,3,4,6,7,13), M(1,8,9,10,11,14,15,16), None, False, [
+         SET(M(2,3,4,6,7,13), M(2,4,6,13)),
+         EXP(M(1,8,9,10,11,14,15,16), M(8,10,14,16)),
+         SET(M(2,3,4,6,7,13), M(3,4,7,13)),
+         EXP(M(1,8,9,10,11,14,15,16), M(1,9,11,15)),
+         SET(M(6,7), M(6,7)),
+         SET(M(13), M()),
+         EXP(M(1,8,9,10,11,14,15,16), M(1,9,10,15)),
+         SET(M(4), M()),
+         SET(M(13), M(13)),
+         SET(M(2,3), M(2)),
+         EXP(M(1,8,9,10,11,14,15,16), M(9,10,14,16)),
+         SET(M(4,13), M()),
+         SET(M(2,3,6,7), M()),
+         EXP(M(1,8,9,10,11,14,15,16), M(9,10,14,16)),
+     ]),
+    # 74LS96 5-bit shift register (map 7; LS only, no HC
+    # version - see the 92 note): CLK = 1 (rising), preset
+    # inputs A..E = 2,3,4,6,7, PE = 8 (HIGH sets stages
+    # whose input is HIGH; set-only), SER = 9, QE = 10,
+    # QD = 11, QC = 13, QB = 14, QA = 15, /CLR = 16 (LOW
+    # clears, only while PE is LOW). PE and /CLR are never
+    # active together in these vectors.
+    ("PART", "96", "5-bit shift register", 7,
+     M(1,2,3,4,6,7,8,9,16), M(10,11,13,14,15), None, False, [
+         SET(M(1,2,3,4,6,7,8,9,16), M()),
+         EXP(M(10,11,13,14,15), M()),
+         SET(M(16), M(16)),
+         SET(M(1,2,3,4,6,7,8,9,16), M(2,4,7,8,16)),
+         EXP(M(10,11,13,14,15), M(10,13,15)),
+         SET(M(8), M()),
+         SET(M(1,2,3,4,6,7,8,9,16), M()),
+         EXP(M(10,11,13,14,15), M()),
+         SET(M(16), M(16)),
+         SET(M(9), M(9)),
+         PULSE(1, 1),
+         EXP(M(10,11,13,14,15), M(15)),
+         PULSE(1, 1),
+         EXP(M(10,11,13,14,15), M(14,15)),
+         SET(M(9), M()),
+         PULSE(1, 1),
+         EXP(M(10,11,13,14,15), M(13,14)),
+         PULSE(1, 2),
+         EXP(M(10,11,13,14,15), M(10,11)),
+         SET(M(1,2,3,4,6,7,8,9,16), M(3,8,16)),
+         EXP(M(10,11,13,14,15), M(10,11,14)),
+         SET(M(1,2,3,4,6,7,8,9,16), M()),
+         EXP(M(10,11,13,14,15), M()),
+         SET(M(16), M(16)),
+     ]),
+    # CD4049B / 74HC4049 hex inverter buffer (map 6: VCC
+    # pin 1, GND pin 8; pins 13 and 16 NC) - one entry for
+    # both, they are pin-identical; the family comes from
+    # the Stage 3 fingerprint.
+    gate_entry("PART", "4049", "hex inverter buffer", 6,
+               [((3,), 2), ((5,), 4), ((7,), 6), ((9,), 10),
+                ((11,), 12), ((14,), 15)],
+               lambda b: 1 - b[0]),
+    # CD4050B / 74HC4050 hex buffer, same pinout, non-
+    # inverting.
+    gate_entry("PART", "4050", "hex buffer", 6,
+               [((3,), 2), ((5,), 4), ((7,), 6), ((9,), 10),
+                ((11,), 12), ((14,), 15)],
+               lambda b: b[0]),
 ]

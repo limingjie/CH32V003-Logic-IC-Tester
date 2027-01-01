@@ -245,8 +245,15 @@ except ImportError:
     pass
 
 # ------------------------------------------------------------------
-# C library parser — reads the PK1 data out of master/main.c (and,
-# for slave-resident entries, common/library_slave.h)
+# C library parser — reads the packed data out of master/main.c
+# (and, for slave-resident entries, common/library_slave.h) and
+# decodes every entry from exactly the bytes its executor will
+# see. Slave entries arrive as PK3 records; expand_record()
+# below mirrors the slave's C expansion (slave.c img_expand)
+# into the master's fetch image, which is then parsed field by
+# field. The expansion here is a second implementation of the
+# record format (the packer's own mirror is a third), so a
+# format bug has to agree with itself twice to pass.
 
 import os
 import re
@@ -319,73 +326,250 @@ def _u16s(body):
     return [int(x, 16) for x in re.findall(r"0x([0-9A-Fa-f]{4}),", body)]
 
 
+def _u8s(body):
+    return [int(x, 16) for x in re.findall(r"0x([0-9A-Fa-f]{2}),", body)]
+
+
+def _u32s(body):
+    return [int(x, 16) for x in re.findall(r"0x([0-9A-Fa-f]{8})u,", body)]
+
+
 def _cstr(data, off):
     end = data.index(0, off)
     return bytes(data[off:end]).decode(), end + 1
 
 
+# --- PK3 record expansion (mirror of slave.c img_expand) -----------
+
+def _unpack_values(mask, packed):
+    v = 0
+    k = 0
+    for pin in range(16):
+        if (mask >> pin) & 1:
+            if (packed >> k) & 1:
+                v |= 1 << pin
+            k += 1
+    return v
+
+
+def _expand_s(rec, end):
+    npairs = rec[1]
+    qpack = int.from_bytes(rec[2:6], "little")
+    p = 6
+    pairs = []
+    for _ in range(npairs):
+        mask = int.from_bytes(rec[p:p + 2], "little")
+        p += 2
+        nbytes = (bin(mask).count("1") + 7) // 8
+        packed = int.from_bytes(rec[p:p + nbytes], "little")
+        p += nbytes
+        pairs.append((mask, _unpack_values(mask, packed)))
+    rest = bytes(rec[p:end])
+    total = 7 + 4 * npairs + len(rest)
+    img = bytearray()
+    img += bytes((total & 0xFF, total >> 8, npairs))
+    img += qpack.to_bytes(4, "little")
+    for m, v in pairs:
+        img += ((m << 16) | v).to_bytes(4, "little")
+    img += rest
+    assert len(img) == total
+    return bytes(img)
+
+
+def _expand_p(rec, end, pool):
+    npairs = rec[1]
+    qpack = int.from_bytes(rec[2:6], "little")
+    nbitmap = (npairs + 7) // 8
+    bitmap = rec[6:6 + nbitmap]
+    p = 6 + nbitmap
+    pairs = []
+    for i in range(npairs):
+        if (bitmap[i >> 3] >> (i & 7)) & 1:
+            pairs.append(pool[rec[p]])
+            p += 1
+        else:
+            mask = int.from_bytes(rec[p:p + 2], "little")
+            p += 2
+            nbytes = (bin(mask).count("1") + 7) // 8
+            packed = int.from_bytes(rec[p:p + nbytes], "little")
+            p += nbytes
+            pairs.append((mask, _unpack_values(mask, packed)))
+    rest = bytes(rec[p:end])
+    total = 7 + 4 * npairs + len(rest)
+    img = bytearray()
+    img += bytes((total & 0xFF, total >> 8, npairs))
+    img += qpack.to_bytes(4, "little")
+    for m, v in pairs:
+        img += ((m << 16) | v).to_bytes(4, "little")
+    img += rest
+    assert len(img) == total
+    return bytes(img)
+
+
+def _parse_pool(blob):
+    pool = []
+    p = 0
+    while p < len(blob):
+        mask = int.from_bytes(blob[p:p + 2], "little")
+        p += 2
+        nbytes = (bin(mask).count("1") + 7) // 8
+        packed = int.from_bytes(blob[p:p + nbytes], "little")
+        p += nbytes
+        pool.append((mask, _unpack_values(mask, packed)))
+    return pool
+
+
+class _Bits:
+    def __init__(self, data, byte_off):
+        self.data = data
+        self.pos = byte_off * 8
+
+    def get(self, n):
+        v = 0
+        for k in range(n):
+            v |= ((self.data[self.pos >> 3] >> (self.pos & 7)) & 1) << k
+            self.pos += 1
+        return v
+
+
+def _expand_t(rec):
+    setm = int.from_bytes(rec[1:3], "little")
+    expm = int.from_bytes(rec[3:5], "little")
+    nsteps = int.from_bytes(rec[5:7], "little")
+    base, p = _cstr(rec, 7)
+    label, p = _cstr(rec, p)
+
+    def walk():
+        r = _Bits(rec, p)
+        out = []
+        for _ in range(nsteps):
+            op = r.get(2)
+            if op == 0:
+                v = _unpack_values(setm, r.get(bin(setm).count("1")))
+                out.append((1, (setm, v)))
+            elif op == 1:
+                v = _unpack_values(expm, r.get(bin(expm).count("1")))
+                out.append((2, (expm, v)))
+            elif op == 2:
+                out.append((3, (expm, 0)))
+            else:
+                raise AssertionError("bad form-T opcode")
+        return out
+
+    steps = walk()
+    # dictionary: use count desc, first reference asc (order_pairs)
+    counts = {}
+    first = {}
+    for i, (_, pair) in enumerate(steps):
+        counts[pair] = counts.get(pair, 0) + 1
+        first.setdefault(pair, i)
+    dictionary = sorted(counts, key=lambda pr: (-counts[pr], first[pr]))
+    index = {pr: i for i, pr in enumerate(dictionary)}
+    stream = bytearray()
+    for op, pair in steps:
+        idx = index[pair]
+        if idx < 31:
+            stream.append((op << 5) | idx)
+        else:
+            stream.append((op << 5) | 31)
+            stream.append(idx - 31)
+    stream.append(0)
+    total = 7 + 4 * len(dictionary) + len(base) + 1 + len(label) + 1 \
+        + len(stream)
+    img = bytearray()
+    img += bytes((total & 0xFF, total >> 8, len(dictionary)))
+    img += (0).to_bytes(4, "little")  # form T: no COUNT pins
+    for m, v in dictionary:
+        img += ((m << 16) | v).to_bytes(4, "little")
+    img += base.encode() + b"\0" + label.encode() + b"\0" + stream
+    assert len(img) == total
+    return bytes(img)
+
+
+def expand_record(rec, end, pool=()):
+    if rec[0] == 0x53:
+        return _expand_s(rec, end)
+    if rec[0] == 0x50:
+        return _expand_p(rec, end, pool)
+    if rec[0] == 0x54:
+        return _expand_t(rec)
+    raise AssertionError(f"bad record tag 0x{rec[0]:02X}")
+
+
+def _q_tuple(qp):
+    q = tuple((qp >> (5 * j)) & 0x1F for j in range(4))
+    return None if q == (0, 0, 0, 0) else q
+
+
 def parse_c_library():
-    """Parse the packed index + dictionaries out of the C sources
+    """Parse the tuple index + dictionaries out of the C sources
     and decode every entry from exactly the bytes its executor
     will see: master-resident entries from S4_DICT/S4_BLOB,
-    slave-resident entries from their CMD_FETCH image in
-    library_slave.h (local pair table + strings + stream) — the
-    fetch path is modelled by construction."""
+    slave-resident entries from their PK3 record in
+    library_slave.h, expanded (as the slave expands it) into
+    the CMD_FETCH image and parsed from there — the fetch path
+    is modelled by construction."""
     src = open(MAIN_C).read()
-    dict_vals = [int(x, 16) for x in re.findall(
-        r"0x([0-9A-Fa-f]{8})u", _array_body(src, "S4_DICT"))]
-    dictionary = [(v >> 16, v & 0xFFFF) for v in dict_vals]
-    blob = [int(x, 16) for x in re.findall(
-        r"0x([0-9A-Fa-f]{2}),", _array_body(src, "S4_BLOB"))]
-    strs = [int(x, 16) for x in re.findall(
-        r"0x([0-9A-Fa-f]{2}),", _array_body(src, "S4_STRS"))]
-    words = _u16s(_array_body(src, "S4_LIB"))
+    dictionary = [(v >> 16, v & 0xFFFF) for v in
+                  _u32s(_array_body(src, "S4_DICT"))]
+    blob = _u8s(_array_body(src, "S4_BLOB"))
+    strs = _u8s(_array_body(src, "S4_STRS"))
+    tup = _u16s(_array_body(src, "S4_TUP"))
+    tidx = _u8s(_array_body(src, "S4_TIDX"))
+    flags = _u8s(_array_body(src, "S4_FLAGS"))
     moff = _u16s(_array_body(src, "S4_MOFF"))
-    assert len(words) % 4 == 0
-    n = len(words) // 4
+    qpacks = _u32s(_array_body(src, "S4_QPACK"))
+    nres = int(re.search(r"#define S4_NRES (\d+)", src).group(1))
+    n = len(tidx)
+    assert len(flags) == n and len(moff) == nres and len(qpacks) == nres
     maps_body = _array_body(src, "MAPS")
     spans = [int(m.group(3)) for m in re.finditer(
-        r'\{\s*"[^"]+",\s*(\d+),\s*(\d+),\s*(\d+)\s*\}', maps_body)]
+        r'\{\s*"[^"]+",\s*(\d+),\s*(\d+),\s*(\d+),'
+        r'\s*(?:0x[0-9A-Fa-f]+|0)\s*\}', maps_body)]
     hsrc = open(SLAVE_H).read()
-    slave_off = _u16s(_array_body(hsrc, "S4S_OFF"))
-    slave_img = [int(x, 16) for x in re.findall(
-        r"0x([0-9A-Fa-f]{2}),", _array_body(hsrc, "S4S_IMAGE"))]
-    assert len(slave_off) == n
+    slave_len = _u8s(_array_body(hsrc, "S4S_LEN"))
+    slave_img = _u8s(_array_body(hsrc, "S4S_IMAGE"))
+    pool = _parse_pool(_u8s(_array_body(hsrc, "S4S_POOL")))
+    assert len(slave_len) == n
+    assert sum(slave_len) == len(slave_img)
+    slave_off = []
+    _acc = 0
+    for ln in slave_len:
+        slave_off.append(_acc)
+        _acc += ln
     entries = []
     str_off = 0
-    mi = 0
     for i in range(n):
-        w = words[4 * i:4 * i + 4]
-        qp = w[2] | ((w[3] & 0xF) << 16)
-        q = tuple((qp >> (5 * j)) & 0x1F for j in range(4))
-        if q == (0, 0, 0, 0):
-            q = None
-        kind = EK_TO_KIND[EK_BY_VALUE[(w[3] >> 4) & 0x1F]]
-        mp = (w[3] >> 9) & 3
-        tri = ((w[3] >> 11) & 1) == 1
-        is_slave = ((w[3] >> 12) & 1) == 1
-        if not is_slave:
-            assert slave_off[i] == 0xFFFF
+        fl = flags[i]
+        kind = EK_TO_KIND[EK_BY_VALUE[fl & 0xF]]
+        mp = (fl >> 4) & 7
+        tri = ((fl >> 7) & 1) == 1
+        in_m = tup[2 * tidx[i]]
+        out_m = tup[2 * tidx[i] + 1]
+        if i < nres:
+            assert slave_len[i] == 0
             base, str_off = _cstr(strs, str_off)
             label, str_off = _cstr(strs, str_off)
-            stream = _decode_stream(blob, moff[mi], dictionary)
-            mi += 1
+            stream = _decode_stream(blob, moff[i], dictionary)
+            q = _q_tuple(qpacks[i])
         else:
             off = slave_off[i]
-            total = slave_img[off] | (slave_img[off + 1] << 8)
-            npairs = slave_img[off + 2]
+            end = off + slave_len[i]
+            img = expand_record(slave_img[off:end], end - off, pool)
+            total = img[0] | (img[1] << 8)
+            assert total == len(img)
+            npairs = img[2]
+            q = _q_tuple(int.from_bytes(img[3:7], "little"))
             pairs = []
-            p = off + 3
+            p = 7
             for _ in range(npairs):
-                v = int.from_bytes(slave_img[p:p + 4], "little")
+                v = int.from_bytes(img[p:p + 4], "little")
                 pairs.append((v >> 16, v & 0xFFFF))
                 p += 4
-            base, p = _cstr(slave_img, p)
-            label, p = _cstr(slave_img, p)
-            # decode from the image bytes at the stream position
-            stream = _decode_stream(slave_img, p, pairs)
-            assert off + total <= len(slave_img)
-        entries.append((kind, base, spans[mp], w[0], w[1], q, tri,
+            base, p = _cstr(img, p)
+            label, p = _cstr(img, p)
+            stream = _decode_stream(img, p, pairs)
+        entries.append((kind, base, spans[mp], in_m, out_m, q, tri,
                         stream, label))
     assert entries, "no LIB rows parsed"
     return entries
@@ -461,10 +645,10 @@ class Counter192or193(Model):
 
 
 class Counter191(Model):
-    name = "74191"
-
-    def __init__(self):
+    def __init__(self, modulus=16):
         super().__init__()
+        self.mod = modulus
+        self.name = "74190" if modulus == 10 else "74191"
         self.q = 13
 
     def data(self):
@@ -477,9 +661,9 @@ class Counter191(Model):
         elif pin == 14 and old == 0 and new == 1 and self.level[4] == 0:
             # CLK rising while CTEN̅ (pin 4) LOW; D/U̅ (pin 5): L=up, H=down
             if self.level[5] == 0:
-                self.q = (self.q + 1) % 16
+                self.q = (self.q + 1) % self.mod
             else:
-                self.q = (self.q - 1) % 16
+                self.q = (self.q - 1) % self.mod
 
     def read(self, pin):
         if pin == 3:
@@ -491,11 +675,11 @@ class Counter191(Model):
         if pin == 7:
             return (self.q >> 3) & 1
         if pin == 12:  # MAX/MIN
-            up_term = self.level[5] == 0 and self.q == 15
+            up_term = self.level[5] == 0 and self.q == self.mod - 1
             dn_term = self.level[5] == 1 and self.q == 0
             return 1 if (up_term or dn_term) else 0
         if pin == 13:  # RCO̅ (approximation; no entry reads it)
-            term = (self.level[5] == 0 and self.q == 15) or \
+            term = (self.level[5] == 0 and self.q == self.mod - 1) or \
                    (self.level[5] == 1 and self.q == 0)
             return 0 if (term and self.level[4] == 0 and self.level[14] == 0) else 1
         return self.level[pin]
@@ -527,19 +711,23 @@ class NonCounter(Model):
 
 
 class QuadGate(Model):
-    def __init__(self, name, pairs, func, in_m, out_m):
+    def __init__(self, name, pairs, func, in_m, out_m, od=False):
         super().__init__()
         self.name = name
         self.pairs = pairs
         self.func = func
         self.in_m = in_m
         self.out_m = out_m
+        self.od = od
         self.span = 14
 
     def read(self, pin):
         for a, b, y in self.pairs:
             if pin == y:
-                return self.func(self.level[a], self.level[b])
+                v = self.func(self.level[a], self.level[b])
+                if self.od:
+                    return 0 if v == 0 else "Z"
+                return v
         return self.level[pin]
 
     def classification(self):
@@ -559,6 +747,19 @@ class HexInverter(Model):
 
     def classification(self):
         return (INV_IN, INV_OUT, 14)
+
+
+class HexInverterOD(HexInverter):
+    """74HC05: hex inverter with open-drain outputs — released
+    (Z) when the input is LOW, pulled LOW when it is HIGH."""
+
+    name = "74HC05"
+
+    def read(self, pin):
+        for a, y in self.PAIRS.items():
+            if pin == y:
+                return 0 if self.level[a] else "Z"
+        return self.level[pin]
 
 
 class TriBuffer(Model):
@@ -2298,6 +2499,1376 @@ class Buf4502(Model):
         return (mask(1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15), 0, 16)
 
 
+# ------------------------------------------------------------------
+# Batch B-74 models (catalogue completion; datasheets as cited
+# in library_def.py)
+
+
+class Decoder137(Model):
+    name = "74HC137"
+    Y = {0: 15, 1: 14, 2: 13, 3: 12, 4: 11, 5: 10, 6: 9, 7: 7}
+
+    def __init__(self):
+        super().__init__()
+        self.latched = 0
+
+    def reset_state(self):
+        self.latched = 0
+
+    def settle(self, pin, old, new):
+        if pin == 4 and old == 0 and new == 1:   # LE rising: store A
+            self.latched = (self.level[1] | (self.level[2] << 1)
+                            | (self.level[3] << 2))
+
+    def read(self, pin):
+        for n, y in self.Y.items():
+            if pin == y:
+                if not (self.level[5] == 0 and self.level[6] == 1):
+                    return 1
+                if self.level[4] == 1:
+                    sel = self.latched
+                else:
+                    sel = (self.level[1] | (self.level[2] << 1)
+                           | (self.level[3] << 2))
+                return 0 if sel == n else 1
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 6),
+                mask(7, 9, 10, 11, 12, 13, 14, 15), 16)
+
+
+class Priority147(Model):
+    name = "74HC147"
+    PIN_OF = {1: 11, 2: 12, 3: 13, 4: 1, 5: 2, 6: 3, 7: 4, 8: 5, 9: 10}
+    Y = (9, 7, 6, 14)   # Y0..Y3
+
+    def read(self, pin):
+        if pin in self.Y:
+            v = 0
+            for val, p in self.PIN_OF.items():
+                if self.level[p] == 0:
+                    v = max(v, val)
+            return 1 - ((v >> self.Y.index(pin)) & 1)
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 10, 11, 12, 13), mask(6, 7, 9, 14), 16)
+
+
+class Priority148(Model):
+    name = "74HC148"
+    PIN_OF = {0: 10, 1: 11, 2: 12, 3: 13, 4: 1, 5: 2, 6: 3, 7: 4}
+    A = (9, 7, 6)       # A0..A2
+
+    def read(self, pin):
+        if pin in (6, 7, 9, 14, 15) and self.level[5] == 1:
+            return 1                    # /EI high: all outputs HIGH
+        act = [v for v, p in self.PIN_OF.items() if self.level[p] == 0]
+        if pin in self.A:
+            if not act:
+                return 1
+            return 1 - ((max(act) >> self.A.index(pin)) & 1)
+        if pin == 14:                   # /GS
+            return 0 if act else 1
+        if pin == 15:                   # /EO
+            return 1 if act else 0
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 10, 11, 12, 13),
+                mask(6, 7, 9, 14, 15), 16)
+
+
+class Carry182(Model):
+    name = "74HC182"
+    GP = (3, 1, 14, 5)  # /G0../G3 pins
+    PP = (4, 2, 15, 6)  # /P0../P3 pins
+
+    def read(self, pin):
+        g = [1 - self.level[p] for p in self.GP]
+        p = [1 - self.level[p] for p in self.PP]
+        cn = self.level[13]
+        cx = g[0] | (p[0] & cn)
+        cy = g[1] | (p[1] & g[0]) | (p[1] & p[0] & cn)
+        cz = g[2] | (p[2] & g[1]) | (p[2] & p[1] & g[0]) \
+            | (p[2] & p[1] & p[0] & cn)
+        gout = 1 - (g[3] | (p[3] & g[2]) | (p[3] & p[2] & g[1])
+                    | (p[3] & p[2] & p[1] & g[0]))
+        pout = 1 - (p[3] & p[2] & p[1] & p[0])
+        return {12: cx, 11: cy, 9: cz, 10: gout, 7: pout}.get(
+            pin, self.level[pin])
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 6, 13, 14, 15),
+                mask(7, 9, 10, 11, 12), 16)
+
+
+class Decoder238(Model):
+    name = "74HC238"
+    Y = {0: 15, 1: 14, 2: 13, 3: 12, 4: 11, 5: 10, 6: 9, 7: 7}
+
+    def read(self, pin):
+        for n, y in self.Y.items():
+            if pin == y:
+                en = (self.level[4] == 0 and self.level[5] == 0
+                      and self.level[6] == 1)
+                sel = (self.level[1] | (self.level[2] << 1)
+                       | (self.level[3] << 2))
+                return 1 if (en and sel == n) else 0
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 6),
+                mask(7, 9, 10, 11, 12, 13, 14, 15), 16)
+
+
+class Latch259(Model):
+    name = "74HC259"
+    Q = (4, 5, 6, 7, 9, 10, 11, 12)     # Q0..Q7
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0] * 8
+
+    def reset_state(self):
+        self.q = [0] * 8
+
+    def _apply(self):
+        addr = (self.level[1] | (self.level[2] << 1)
+                | (self.level[3] << 2))
+        if self.level[15] == 0 and self.level[14] == 1:
+            self.q = [0] * 8                    # reset mode
+        elif self.level[15] == 0:
+            self.q = [0] * 8                    # demux: others LOW
+            self.q[addr] = self.level[13]
+        elif self.level[14] == 0:
+            self.q[addr] = self.level[13]       # write addressed
+
+    def settle(self, pin, old, new):
+        self._apply()
+
+    def read(self, pin):
+        if pin in self.Q:
+            return self.q[self.Q.index(pin)]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 13, 14, 15),
+                mask(4, 5, 6, 7, 9, 10, 11, 12), 16)
+
+
+class Latch375(Model):
+    name = "74HC375"
+    D = (1, 7, 9, 15)
+    Q = (3, 5, 11, 13)
+    QB = (2, 6, 10, 14)
+    G = (4, 4, 12, 12)      # per-bit enable pin
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0] * 4
+
+    def reset_state(self):
+        self.q = [0] * 4
+
+    def settle(self, pin, old, new):
+        for i in range(4):
+            if self.level[self.G[i]] == 1:
+                self.q[i] = self.level[self.D[i]]
+
+    def read(self, pin):
+        if pin in self.Q:
+            return self.q[self.Q.index(pin)]
+        if pin in self.QB:
+            return 1 - self.q[self.QB.index(pin)]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 4, 7, 9, 12, 15),
+                mask(2, 3, 5, 6, 10, 11, 13, 14), 16)
+
+
+class Reg378(Model):
+    name = "74HC378"
+    D = (3, 4, 6, 11, 13, 14)
+    Q = (2, 5, 7, 10, 12, 15)
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0] * 6
+
+    def reset_state(self):
+        self.q = [0] * 6
+
+    def settle(self, pin, old, new):
+        if pin == 9 and old == 0 and new == 1 and self.level[1] == 0:
+            self.q = [self.level[p] for p in self.D]
+
+    def read(self, pin):
+        if pin in self.Q:
+            return self.q[self.Q.index(pin)]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 3, 4, 6, 9, 11, 13, 14),
+                mask(2, 5, 7, 10, 12, 15), 16)
+
+
+class Reg379(Model):
+    name = "74HC379"
+    D = (4, 5, 12, 13)
+    Q = (2, 7, 10, 15)
+    QB = (3, 6, 11, 14)
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0] * 4
+
+    def reset_state(self):
+        self.q = [0] * 4
+
+    def settle(self, pin, old, new):
+        if pin == 9 and old == 0 and new == 1 and self.level[1] == 0:
+            self.q = [self.level[p] for p in self.D]
+
+    def read(self, pin):
+        if pin in self.Q:
+            return self.q[self.Q.index(pin)]
+        if pin in self.QB:
+            return 1 - self.q[self.QB.index(pin)]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 4, 5, 9, 12, 13),
+                mask(2, 3, 6, 7, 10, 11, 14, 15), 16)
+
+
+class MuxReg399(Model):
+    name = "74LS399"
+    S1 = (3, 6, 11, 14)     # source 1 pins (A..D)
+    S2 = (4, 5, 12, 13)     # source 2 pins
+    Q = (2, 7, 10, 15)
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0] * 4
+
+    def reset_state(self):
+        self.q = [0] * 4
+
+    def settle(self, pin, old, new):
+        if pin == 9 and old == 0 and new == 1:
+            src = self.S2 if self.level[1] == 1 else self.S1
+            self.q = [self.level[p] for p in src]
+
+    def read(self, pin):
+        if pin in self.Q:
+            return self.q[self.Q.index(pin)]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 3, 4, 5, 6, 9, 11, 12, 13, 14),
+                mask(2, 7, 10, 15), 16)
+
+
+class DualJK107(Model):
+    name = "74HC107"
+    span = 14
+    FF = ((1, 4, 12, 13, 3, 2), (8, 11, 9, 10, 5, 6))  # J,K,CP,/R,Q,/Q
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0, 0]
+
+    def reset_state(self):
+        self.q = [0, 0]
+
+    def settle(self, pin, old, new):
+        for i, (j, k, cp, r, _q, _qb) in enumerate(self.FF):
+            if self.level[r] == 0:
+                self.q[i] = 0
+            elif pin == cp and old == 1 and new == 0:
+                jv, kv = self.level[j], self.level[k]
+                if jv and kv:
+                    self.q[i] ^= 1
+                elif jv:
+                    self.q[i] = 1
+                elif kv:
+                    self.q[i] = 0
+
+    def read(self, pin):
+        for i, (_j, _k, _cp, _r, q, qb) in enumerate(self.FF):
+            if pin == q:
+                return self.q[i]
+            if pin == qb:
+                return 1 - self.q[i]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 4, 8, 9, 10, 11, 12, 13), mask(2, 3, 5, 6), 14)
+
+
+class DualJK109(Model):
+    name = "74HC109"
+    # (/RD, J, /K, CP, /SD, Q, /Q) per flip-flop
+    FF = ((1, 2, 3, 4, 5, 6, 7), (15, 14, 13, 12, 11, 10, 9))
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0, 0]
+        self.qb = [1, 1]
+
+    def reset_state(self):
+        self.q = [0, 0]
+        self.qb = [1, 1]
+
+    def settle(self, pin, old, new):
+        for i, (rd, j, kb, cp, sd, _q, _qb) in enumerate(self.FF):
+            if self.level[sd] == 0 and self.level[rd] == 0:
+                self.q[i], self.qb[i] = 1, 1
+            elif self.level[sd] == 0:
+                self.q[i], self.qb[i] = 1, 0
+            elif self.level[rd] == 0:
+                self.q[i], self.qb[i] = 0, 1
+            elif pin == cp and old == 0 and new == 1:
+                jv, kbv = self.level[j], self.level[kb]
+                if jv and kbv:
+                    self.q[i] = 1
+                elif jv and not kbv:
+                    self.q[i] ^= 1
+                elif not jv and not kbv:
+                    self.q[i] = 0
+                self.qb[i] = 1 - self.q[i]
+
+    def read(self, pin):
+        for i, (_rd, _j, _kb, _cp, _sd, q, qb) in enumerate(self.FF):
+            if pin == q:
+                return self.q[i]
+            if pin == qb:
+                return self.qb[i]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 11, 12, 13, 14, 15),
+                mask(6, 7, 9, 10), 16)
+
+
+class DualJK113(Model):
+    name = "74HC113"
+    span = 14
+    FF = ((1, 2, 3, 4, 5, 6), (13, 12, 11, 10, 9, 8))  # CK,K,J,/PR,Q,/Q
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0, 0]
+
+    def reset_state(self):
+        self.q = [0, 0]
+
+    def settle(self, pin, old, new):
+        for i, (ck, k, j, pr, _q, _qb) in enumerate(self.FF):
+            if self.level[pr] == 0:
+                self.q[i] = 1
+            elif pin == ck and old == 1 and new == 0:
+                jv, kv = self.level[j], self.level[k]
+                if jv and kv:
+                    self.q[i] ^= 1
+                elif jv:
+                    self.q[i] = 1
+                elif kv:
+                    self.q[i] = 0
+
+    def read(self, pin):
+        for i, (_ck, _k, _j, _pr, q, qb) in enumerate(self.FF):
+            if pin == q:
+                return self.q[i]
+            if pin == qb:
+                return 1 - self.q[i]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 10, 11, 12, 13), mask(5, 6, 8, 9), 14)
+
+
+class Divider294(Model):
+    name = "74HC294"
+
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def reset_state(self):
+        self.count = 0
+
+    def n(self):
+        return (self.level[14] << 3) | (self.level[15] << 2) \
+            | (self.level[1] << 1) | self.level[2]
+
+    def settle(self, pin, old, new):
+        if self.level[11] == 0:
+            self.count = 0
+        elif pin == 4 and old == 0 and new == 1 and self.level[5] == 1:
+            n = self.n()
+            if n >= 2:
+                self.count = (self.count + 1) % (1 << n)
+
+    def read(self, pin):
+        if pin == 7:
+            n = self.n()
+            if n < 2 or self.level[11] == 0:
+                return 0
+            return (self.count >> (n - 1)) & 1
+        if pin == 3:    # TP: open-drain mirror of Q
+            return 0 if self.read(7) == 0 else "Z"
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 4, 5, 11, 14, 15), mask(3, 7), 16)
+
+
+class DualDecade390(Model):
+    name = "74HC390"
+    H = ((1, 2, 3, 4, 5, 6, 7), (15, 14, 13, 12, 11, 10, 9))
+
+    def __init__(self):
+        super().__init__()
+        self.qa = [0, 0]
+        self.d5 = [0, 0]
+
+    def reset_state(self):
+        self.qa = [0, 0]
+        self.d5 = [0, 0]
+
+    def settle(self, pin, old, new):
+        for i, (cka, clr, _qa, ckb, _qb, _qc, _qd) in enumerate(self.H):
+            if self.level[clr] == 1:
+                self.qa[i] = 0
+                self.d5[i] = 0
+            elif pin == cka and old == 1 and new == 0:
+                self.qa[i] ^= 1
+            elif pin == ckb and old == 1 and new == 0:
+                self.d5[i] = (self.d5[i] + 1) % 5
+
+    def read(self, pin):
+        for i, (_cka, _clr, qa, _ckb, qb, qc, qd) in enumerate(self.H):
+            if pin == qa:
+                return self.qa[i]
+            if pin == qb:
+                return self.d5[i] & 1
+            if pin == qc:
+                return (self.d5[i] >> 1) & 1
+            if pin == qd:
+                return (self.d5[i] >> 2) & 1
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 4, 12, 14, 15),
+                mask(3, 5, 6, 7, 9, 10, 11, 13), 16)
+
+
+class Counter590(Model):
+    name = "74HC590"
+    QP = (1, 2, 3, 4, 5, 6, 7, 9)     # QA..QH
+
+    def __init__(self, y_classified_output=False):
+        super().__init__()
+        self.count = 0
+        self.storage = 0
+        self.y_out = y_classified_output
+
+    def reset_state(self):
+        self.count = 0
+        self.storage = 0
+
+    def settle(self, pin, old, new):
+        if self.level[10] == 0:
+            self.count = 0
+        elif pin == 11 and old == 0 and new == 1 \
+                and self.level[12] == 0:
+            self.count = (self.count + 1) & 0xFF
+        elif pin == 13 and old == 0 and new == 1:
+            self.storage = self.count
+
+    def read(self, pin):
+        if pin in self.QP:
+            if self.level[14] == 1:
+                return "Z"
+            return (self.storage >> self.QP.index(pin)) & 1
+        if pin == 15:   # /RCO
+            return 0 if (self.count == 255
+                         and self.level[12] == 0) else 1
+        return self.level[pin]
+
+    def classification(self):
+        if self.y_out:
+            return (mask(10, 11, 12, 13, 14),
+                    mask(1, 2, 3, 4, 5, 6, 7, 9, 15), 16)
+        return (mask(1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14),
+                mask(15), 16)
+
+
+class Shift594(Model):
+    name = "74HC594"
+    QP = (15, 1, 2, 3, 4, 5, 6, 7)     # QA..QH (storage outputs)
+
+    def __init__(self):
+        super().__init__()
+        self.shift = [0] * 8
+        self.storage = [0] * 8
+
+    def reset_state(self):
+        self.shift = [0] * 8
+        self.storage = [0] * 8
+
+    def settle(self, pin, old, new):
+        if self.level[10] == 0:
+            self.shift = [0] * 8
+        if self.level[13] == 0:
+            self.storage = [0] * 8
+        if pin == 11 and old == 0 and new == 1 and self.level[10] == 1:
+            self.shift = [self.level[14]] + self.shift[:7]
+        elif pin == 12 and old == 0 and new == 1 \
+                and self.level[13] == 1:
+            self.storage = list(self.shift)
+
+    def read(self, pin):
+        if pin in self.QP:
+            return self.storage[self.QP.index(pin)]
+        if pin == 9:
+            return self.shift[7]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(10, 11, 12, 13, 14),
+                mask(1, 2, 3, 4, 5, 6, 7, 9, 15), 16)
+
+
+class PISO597(Model):
+    name = "74HC597"
+    DP = (15, 1, 2, 3, 4, 5, 6, 7)      # A..H
+
+    def __init__(self):
+        super().__init__()
+        self.storage = [0] * 8
+        self.shift = [0] * 8
+
+    def reset_state(self):
+        self.storage = [0] * 8
+        self.shift = [0] * 8
+
+    def settle(self, pin, old, new):
+        if pin == 12 and old == 0 and new == 1:
+            self.storage = [self.level[p] for p in self.DP]
+        if self.level[13] == 0:
+            self.shift = list(self.storage)
+        elif self.level[10] == 0:
+            self.shift = [0] * 8
+        elif pin == 11 and old == 0 and new == 1:
+            self.shift = [self.level[14]] + self.shift[:7]
+
+    def read(self, pin):
+        if pin == 9:
+            if self.level[13] == 0:
+                return self.storage[7]
+            if self.level[10] == 0:
+                return 0
+            return self.shift[7]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15),
+                mask(9), 16)
+
+
+class DownCounter(Model):
+    """CD40102B (BCD) / CD40103B (binary) presettable down
+    counter. Jam pins P0..P7 = 4,5,6,7,10,11,12,13."""
+
+    def __init__(self, bcd):
+        super().__init__()
+        self.bcd = bcd
+        self.name = "CD40102B" if bcd else "CD40103B"
+        self.count = 0
+
+    def reset_state(self):
+        self.count = 0
+
+    @property
+    def maxv(self):
+        return 99 if self.bcd else 255
+
+    def jam(self):
+        b = [self.level[p] for p in (4, 5, 6, 7, 10, 11, 12, 13)]
+        if self.bcd:
+            return (b[4] | b[5] << 1 | b[6] << 2 | b[7] << 3) * 10 \
+                + (b[0] | b[1] << 1 | b[2] << 2 | b[3] << 3)
+        return sum(bit << i for i, bit in enumerate(b))
+
+    def settle(self, pin, old, new):
+        if self.level[2] == 0:          # /MR: async set to MAX
+            self.count = self.maxv
+        elif self.level[9] == 0:        # /PL: async jam load
+            self.count = self.jam()
+        elif pin == 1 and old == 0 and new == 1:
+            if self.level[15] == 0:     # /PE: sync preset
+                self.count = self.jam()
+            elif self.level[3] == 0:    # /TE: count down
+                self.count = (self.count - 1) % (self.maxv + 1)
+
+    def read(self, pin):
+        if pin == 14:                   # /TC
+            return 0 if self.count == 0 else 1
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 15),
+                mask(14), 16)
+
+
+# ------------------------------------------------------------------
+# Batch B-CD models (catalogue completion)
+
+
+class NorOr4078(Model):
+    name = "CD4078B"
+    span = 14
+    INP = (2, 3, 4, 5, 9, 10, 11, 12)
+
+    def read(self, pin):
+        any1 = any(self.level[p] for p in self.INP)
+        if pin == 1:                    # NOR output
+            return 0 if any1 else 1
+        if pin == 13:                   # OR output
+            return 1 if any1 else 0
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(2, 3, 4, 5, 9, 10, 11, 12), mask(1, 13), 14)
+
+
+class Adder4008(Model):
+    name = "CD4008B"
+    AP = (7, 5, 3, 1)
+    BP = (6, 4, 2, 15)
+    SP = (10, 11, 12, 13)
+
+    def read(self, pin):
+        a = sum(self.level[p] << i for i, p in enumerate(self.AP))
+        b = sum(self.level[p] << i for i, p in enumerate(self.BP))
+        t = a + b + self.level[9]
+        if pin in self.SP:
+            return (t >> self.SP.index(pin)) & 1
+        if pin == 14:
+            return (t >> 4) & 1
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 6, 7, 9, 15),
+                mask(10, 11, 12, 13, 14), 16)
+
+
+class Select4019(Model):
+    name = "CD4019B"
+    AP = (6, 4, 2, 15)
+    BP = (7, 5, 3, 1)
+    DP = (10, 11, 12, 13)
+
+    def read(self, pin):
+        if pin in self.DP:
+            i = self.DP.index(pin)
+            return (self.level[self.AP[i]] & self.level[9]) \
+                | (self.level[self.BP[i]] & self.level[14])
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 6, 7, 9, 14, 15),
+                mask(10, 11, 12, 13), 16)
+
+
+class Counter4022(Model):
+    name = "CD4022B"
+    QP = (2, 1, 3, 7, 11, 4, 5, 10)     # Q0..Q7
+
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def reset_state(self):
+        self.count = 0
+
+    def settle(self, pin, old, new):
+        if self.level[15] == 1:
+            self.count = 0
+        elif pin == 14 and old == 0 and new == 1 \
+                and self.level[13] == 0:
+            self.count = (self.count + 1) % 8
+
+    def read(self, pin):
+        if self.level[15] == 1:
+            c = 0
+        else:
+            c = self.count
+        if pin in self.QP:
+            return 1 if self.QP.index(pin) == c else 0
+        if pin == 12:                   # CO
+            return 1 if c < 4 else 0
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(13, 14, 15),
+                mask(1, 2, 3, 4, 5, 7, 10, 11, 12), 16)
+
+
+class Ripple4024(Model):
+    name = "CD4024B"
+    span = 14
+    QP = (12, 11, 9, 6, 5, 3, 13)      # Q1..Q7
+
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def reset_state(self):
+        self.count = 0
+
+    def settle(self, pin, old, new):
+        if self.level[2] == 1:
+            self.count = 0
+        elif pin == 1 and old == 1 and new == 0:
+            self.count += 1
+
+    def read(self, pin):
+        c = 0 if self.level[2] == 1 else self.count
+        if pin in self.QP:
+            return (c >> self.QP.index(pin)) & 1
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2), mask(3, 5, 6, 9, 11, 12, 13), 14)
+
+
+class DualJK4027(Model):
+    name = "CD4027B"
+    # (S, R, J, K, CLK, Q, /Q) per flip-flop, S/R active HIGH
+    FF = ((9, 12, 10, 11, 13, 15, 14), (7, 4, 6, 5, 3, 1, 2))
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0, 0]
+        self.qb = [1, 1]
+
+    def reset_state(self):
+        self.q = [0, 0]
+        self.qb = [1, 1]
+
+    def settle(self, pin, old, new):
+        for i, (s, r, j, k, clk, _q, _qb) in enumerate(self.FF):
+            if self.level[s] == 1 and self.level[r] == 1:
+                self.q[i], self.qb[i] = 1, 1
+            elif self.level[s] == 1:
+                self.q[i], self.qb[i] = 1, 0
+            elif self.level[r] == 1:
+                self.q[i], self.qb[i] = 0, 1
+            elif pin == clk and old == 0 and new == 1:
+                jv, kv = self.level[j], self.level[k]
+                if jv and kv:
+                    self.q[i] ^= 1
+                elif jv:
+                    self.q[i] = 1
+                elif kv:
+                    self.q[i] = 0
+                self.qb[i] = 1 - self.q[i]
+
+    def read(self, pin):
+        for i, (_s, _r, _j, _k, _c, q, qb) in enumerate(self.FF):
+            if pin == q:
+                return self.q[i]
+            if pin == qb:
+                return self.qb[i]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(3, 4, 5, 6, 7, 9, 10, 11, 12, 13),
+                mask(1, 2, 14, 15), 16)
+
+
+class Gate4048(Model):
+    name = "CD4048B"
+    A = (14, 13, 12, 11)
+    E = (6, 5, 4, 3)
+
+    def read(self, pin):
+        if pin == 1:
+            if self.level[2] == 0:      # Kd LOW: Hi-Z
+                return "Z"
+            lv = self.level
+
+            def x(p):
+                return (1 - lv[p]) ^ lv[10]
+            g1 = (0 if all(x(p) for p in self.A) else 1) ^ (1 - lv[7])
+            g2 = (0 if all(x(p) for p in self.E) else 1) ^ (1 - lv[7])
+            inner = 0 if (g1 and g2 and not lv[15]) else 1
+            return inner ^ (1 - lv[9])
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15),
+                mask(1), 16)
+
+
+class Latch4099(Model):
+    name = "CD4099B"
+    Q = (9, 10, 11, 12, 13, 14, 15, 1)  # Q0..Q7
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0] * 8
+
+    def reset_state(self):
+        self.q = [0] * 8
+
+    def _apply(self):
+        addr = (self.level[5] | (self.level[6] << 1)
+                | (self.level[7] << 2))
+        rst, wd, data = self.level[2], self.level[4], self.level[3]
+        if rst == 1 and wd == 1:
+            self.q = [0] * 8
+        elif rst == 1:
+            self.q = [0] * 8
+            self.q[addr] = data
+        elif wd == 0:
+            self.q[addr] = data
+
+    def settle(self, pin, old, new):
+        self._apply()
+
+    def read(self, pin):
+        if pin in self.Q:
+            return self.q[self.Q.index(pin)]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(2, 3, 4, 5, 6, 7),
+                mask(1, 9, 10, 11, 12, 13, 14, 15), 16)
+
+
+class Selector4512(Model):
+    name = "CD4512B"
+    X = (1, 2, 3, 4, 5, 6, 7, 9)
+
+    def read(self, pin):
+        if pin == 14:
+            if self.level[15] == 1:     # DIS
+                return "Z"
+            if self.level[10] == 1:     # INH
+                return 0
+            addr = (self.level[11] | (self.level[12] << 1)
+                    | (self.level[13] << 2))
+            return self.level[self.X[addr]]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 15),
+                mask(14), 16)
+
+
+class Down4522(Model):
+    """CD4522B (BCD) / CD4526B (binary) presettable down
+    counter. PP holds the preset pins in bit order (P0 first)."""
+    QP = (7, 9, 15, 1)                  # Q0..Q3
+    PP = (5, 11, 14, 2)                 # P0..P3
+
+    def __init__(self, bcd):
+        super().__init__()
+        self.bcd = bcd
+        self.name = "CD4522B" if bcd else "CD4526B"
+        self.count = 0
+
+    def reset_state(self):
+        self.count = 0
+
+    @property
+    def mod(self):
+        return 10 if self.bcd else 16
+
+    def settle(self, pin, old, new):
+        if self.level[10] == 1:         # RES
+            self.count = 0
+        elif self.level[3] == 1:        # PE: level preset
+            self.count = sum(self.level[p] << i
+                             for i, p in enumerate(self.PP)) % self.mod
+        elif pin == 6 and old == 0 and new == 1 \
+                and self.level[4] == 0:
+            self.count = (self.count - 1) % self.mod
+
+    def read(self, pin):
+        if pin in self.QP:
+            return (self.count >> self.QP.index(pin)) & 1
+        if pin == 12:                   # "0" output
+            return 1 if (self.count == 0
+                         and self.level[13] == 1) else 0
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(2, 3, 4, 5, 6, 10, 11, 13, 14),
+                mask(1, 7, 9, 12, 15), 16)
+
+
+class Priority4532(Model):
+    name = "CD4532B"
+    DP = (10, 11, 12, 13, 1, 2, 3, 4)   # D0..D7
+    QP = (9, 7, 6)                      # Q0..Q2
+
+    def read(self, pin):
+        if pin in (6, 7, 9, 14, 15):
+            if self.level[5] == 0:      # EI LOW: all outputs 0
+                return 0
+            act = [i for i, p in enumerate(self.DP)
+                   if self.level[p] == 1]
+            if pin in self.QP:
+                return (max(act) >> self.QP.index(pin)) & 1 if act else 0
+            if pin == 14:               # GS
+                return 1 if act else 0
+            if pin == 15:               # EO
+                return 0 if act else 1
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 10, 11, 12, 13),
+                mask(6, 7, 9, 14, 15), 16)
+
+
+class Adder4560(Model):
+    name = "CD4560B"
+    AP = (15, 1, 3, 5)
+    BP = (14, 2, 4, 6)
+    SP = (13, 12, 11, 10)
+
+    def read(self, pin):
+        a = sum(self.level[p] << i for i, p in enumerate(self.AP))
+        b = sum(self.level[p] << i for i, p in enumerate(self.BP))
+        t = a + b + self.level[7]
+        co = 1 if t > 9 else 0
+        if co:
+            t -= 10
+        if pin in self.SP:
+            return (t >> self.SP.index(pin)) & 1
+        if pin == 9:
+            return co
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 6, 7, 14, 15),
+                mask(9, 10, 11, 12, 13), 16)
+
+
+class Mux40257(Model):
+    name = "CD40257B"
+    AP = (2, 5, 11, 14)
+    BP = (3, 6, 10, 13)
+    DP = (4, 7, 9, 12)
+
+    def read(self, pin):
+        if pin in self.DP:
+            if self.level[15] == 1:     # OD: outputs released
+                return "Z"
+            i = self.DP.index(pin)
+            src = self.BP if self.level[1] == 1 else self.AP
+            return self.level[src[i]]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 5, 6, 10, 11, 13, 14, 15),
+                mask(4, 7, 9, 12), 16)
+
+
+# ------------------------------------------------------------------
+# Batch C models (irregular power maps)
+
+
+class DualJK73(Model):
+    name = "74HC73"
+    span = 14
+    # (CP, /R, K, J, Q, /Q) per flip-flop
+    FF = ((1, 2, 3, 14, 12, 13), (5, 6, 10, 7, 9, 8))
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0, 0]
+
+    def reset_state(self):
+        self.q = [0, 0]
+
+    def settle(self, pin, old, new):
+        for i, (cp, r, k, j, _q, _qb) in enumerate(self.FF):
+            if self.level[r] == 0:
+                self.q[i] = 0
+            elif pin == cp and old == 1 and new == 0:
+                jv, kv = self.level[j], self.level[k]
+                if jv and kv:
+                    self.q[i] ^= 1
+                elif jv:
+                    self.q[i] = 1
+                elif kv:
+                    self.q[i] = 0
+
+    def read(self, pin):
+        for i, (_cp, _r, _k, _j, q, qb) in enumerate(self.FF):
+            if pin == q:
+                return self.q[i]
+            if pin == qb:
+                return 1 - self.q[i]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 5, 6, 7, 10, 14), mask(8, 9, 12, 13), 14)
+
+
+class Latch77(Model):
+    name = "74HC77"
+    span = 14
+    D = (1, 2, 5, 6)
+    Q = (14, 13, 9, 8)
+    G = (12, 12, 3, 3)
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0] * 4
+
+    def reset_state(self):
+        self.q = [0] * 4
+
+    def settle(self, pin, old, new):
+        for i in range(4):
+            if self.level[self.G[i]] == 1:
+                self.q[i] = self.level[self.D[i]]
+
+    def read(self, pin):
+        if pin in self.Q:
+            return self.q[self.Q.index(pin)]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 5, 6, 12), mask(8, 9, 13, 14), 14)
+
+
+class DualJK78(Model):
+    name = "74HC78"
+    span = 14
+    # (/PR, J, K, Q, /Q) per flip-flop; CK = 1, /CLR = 5 common
+    FF = ((2, 3, 14, 13, 12), (6, 10, 7, 8, 9))
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0, 0]
+        self.qb = [1, 1]
+
+    def reset_state(self):
+        self.q = [0, 0]
+        self.qb = [1, 1]
+
+    def settle(self, pin, old, new):
+        for i, (pr, j, k, _q, _qb) in enumerate(self.FF):
+            if self.level[5] == 0 and self.level[pr] == 0:
+                self.q[i], self.qb[i] = 1, 1
+            elif self.level[5] == 0:
+                self.q[i], self.qb[i] = 0, 1
+            elif self.level[pr] == 0:
+                self.q[i], self.qb[i] = 1, 0
+            elif pin == 1 and old == 1 and new == 0:
+                jv, kv = self.level[j], self.level[k]
+                if jv and kv:
+                    self.q[i] ^= 1
+                elif jv:
+                    self.q[i] = 1
+                elif kv:
+                    self.q[i] = 0
+                self.qb[i] = 1 - self.q[i]
+
+    def read(self, pin):
+        for i, (_pr, _j, _k, q, qb) in enumerate(self.FF):
+            if pin == q:
+                return self.q[i]
+            if pin == qb:
+                return self.qb[i]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 5, 6, 7, 10, 14), mask(8, 9, 12, 13), 14)
+
+
+class DualJK76(Model):
+    name = "74HC76"
+    # (CK, /PR, /CLR, J, K, Q, /Q) per flip-flop
+    FF = ((1, 2, 3, 4, 16, 15, 14), (6, 7, 8, 9, 12, 11, 10))
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0, 0]
+        self.qb = [1, 1]
+
+    def reset_state(self):
+        self.q = [0, 0]
+        self.qb = [1, 1]
+
+    def settle(self, pin, old, new):
+        for i, (ck, pr, clr, j, k, _q, _qb) in enumerate(self.FF):
+            if self.level[pr] == 0 and self.level[clr] == 0:
+                self.q[i], self.qb[i] = 1, 1
+            elif self.level[pr] == 0:
+                self.q[i], self.qb[i] = 1, 0
+            elif self.level[clr] == 0:
+                self.q[i], self.qb[i] = 0, 1
+            elif pin == ck and old == 1 and new == 0:
+                jv, kv = self.level[j], self.level[k]
+                if jv and kv:
+                    self.q[i] ^= 1
+                elif jv:
+                    self.q[i] = 1
+                elif kv:
+                    self.q[i] = 0
+                self.qb[i] = 1 - self.q[i]
+
+    def read(self, pin):
+        for i, (_ck, _pr, _clr, _j, _k, q, qb) in enumerate(self.FF):
+            if pin == q:
+                return self.q[i]
+            if pin == qb:
+                return self.qb[i]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 6, 7, 8, 9, 12, 16),
+                mask(10, 11, 14, 15), 16)
+
+
+class Counter90(Model):
+    name = "74HC90"
+    span = 14
+
+    def __init__(self):
+        super().__init__()
+        self.qa = 0
+        self.d5 = 0
+
+    def reset_state(self):
+        self.qa = 0
+        self.d5 = 0
+
+    def settle(self, pin, old, new):
+        if self.level[2] == 1 and self.level[3] == 1:
+            self.qa = 0
+            self.d5 = 0
+        elif self.level[6] == 1 and self.level[7] == 1:
+            self.qa = 1
+            self.d5 = 4
+        elif pin == 14 and old == 1 and new == 0:
+            self.qa ^= 1
+        elif pin == 1 and old == 1 and new == 0:
+            self.d5 = (self.d5 + 1) % 5
+
+    def read(self, pin):
+        if pin == 12:
+            return self.qa
+        if pin == 9:
+            return self.d5 & 1
+        if pin == 8:
+            return (self.d5 >> 1) & 1
+        if pin == 11:
+            return (self.d5 >> 2) & 1
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 6, 7, 14), mask(8, 9, 11, 12), 14)
+
+
+class Counter92(Model):
+    name = "74LS92"
+    span = 14
+
+    def __init__(self):
+        super().__init__()
+        self.qa = 0
+        self.d6 = 0
+
+    def reset_state(self):
+        self.qa = 0
+        self.d6 = 0
+
+    def settle(self, pin, old, new):
+        if self.level[6] == 1 and self.level[7] == 1:
+            self.qa = 0
+            self.d6 = 0
+        elif pin == 14 and old == 1 and new == 0:
+            self.qa ^= 1
+        elif pin == 1 and old == 1 and new == 0:
+            self.d6 = (self.d6 + 1) % 6
+
+    def read(self, pin):
+        if pin == 12:
+            return self.qa
+        if pin == 11:
+            return self.d6 & 1
+        if pin == 9:
+            return (self.d6 >> 1) & 1
+        if pin == 8:
+            return (self.d6 >> 2) & 1
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 6, 7, 14), mask(8, 9, 11, 12), 14)
+
+
+class Counter93(Model):
+    name = "74HC93"
+    span = 14
+
+    def __init__(self):
+        super().__init__()
+        self.qa = 0
+        self.d8 = 0
+
+    def reset_state(self):
+        self.qa = 0
+        self.d8 = 0
+
+    def settle(self, pin, old, new):
+        if self.level[2] == 1 and self.level[3] == 1:
+            self.qa = 0
+            self.d8 = 0
+        elif pin == 14 and old == 1 and new == 0:
+            self.qa ^= 1
+        elif pin == 1 and old == 1 and new == 0:
+            self.d8 = (self.d8 + 1) % 8
+
+    def read(self, pin):
+        if pin == 12:
+            return self.qa
+        if pin == 9:
+            return self.d8 & 1
+        if pin == 8:
+            return (self.d8 >> 1) & 1
+        if pin == 11:
+            return (self.d8 >> 2) & 1
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 14), mask(8, 9, 11, 12), 14)
+
+
+class Shift95(Model):
+    name = "74HC95"
+    span = 14
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0] * 4          # QA..QD
+
+    def reset_state(self):
+        self.q = [0] * 4
+
+    def settle(self, pin, old, new):
+        if pin == 8 and old == 1 and new == 0 and self.level[6] == 1:
+            self.q = [self.level[p] for p in (2, 3, 4, 5)]
+        elif pin == 9 and old == 1 and new == 0 \
+                and self.level[6] == 0:
+            self.q = [self.level[1]] + self.q[:3]
+
+    def read(self, pin):
+        if pin in (13, 12, 11, 10):
+            return self.q[(13, 12, 11, 10).index(pin)]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 5, 6, 8, 9),
+                mask(10, 11, 12, 13), 14)
+
+
+class Latch75(Model):
+    name = "74HC75"
+    D = (2, 3, 6, 7)
+    Q = (16, 15, 10, 9)
+    QB = (1, 14, 11, 8)
+    G = (13, 13, 4, 4)
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0] * 4
+
+    def reset_state(self):
+        self.q = [0] * 4
+
+    def settle(self, pin, old, new):
+        for i in range(4):
+            if self.level[self.G[i]] == 1:
+                self.q[i] = self.level[self.D[i]]
+
+    def read(self, pin):
+        if pin in self.Q:
+            return self.q[self.Q.index(pin)]
+        if pin in self.QB:
+            return 1 - self.q[self.QB.index(pin)]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(2, 3, 4, 6, 7, 13),
+                mask(1, 8, 9, 10, 11, 14, 15, 16), 16)
+
+
+class Shift96(Model):
+    name = "74LS96"
+    PP = (2, 3, 4, 6, 7)                # preset inputs A..E
+    QP = (15, 14, 13, 11, 10)           # QA..QE
+
+    def __init__(self):
+        super().__init__()
+        self.q = [0] * 5
+
+    def reset_state(self):
+        self.q = [0] * 5
+
+    def settle(self, pin, old, new):
+        if self.level[16] == 0 and self.level[8] == 0:
+            self.q = [0] * 5
+        elif self.level[8] == 1 and self.level[16] == 1:
+            for i, p in enumerate(self.PP):
+                if self.level[p] == 1:
+                    self.q[i] = 1
+        elif pin == 1 and old == 0 and new == 1:
+            self.q = [self.level[9]] + self.q[:4]
+
+    def read(self, pin):
+        if pin in self.QP:
+            return self.q[self.QP.index(pin)]
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(1, 2, 3, 4, 6, 7, 8, 9, 16),
+                mask(10, 11, 13, 14, 15), 16)
+
+
+class Buffer4049(Model):
+    """CD4049B / 74HC4049 (inv) and CD4050B / 74HC4050."""
+    INP = (3, 5, 7, 9, 11, 14)
+    OUT = (2, 4, 6, 10, 12, 15)
+
+    def __init__(self, inv):
+        super().__init__()
+        self.inv = inv
+        self.name = "CD4049B" if inv else "CD4050B"
+
+    def read(self, pin):
+        if pin in self.OUT:
+            v = self.level[self.INP[self.OUT.index(pin)]]
+            return 1 - v if self.inv else v
+        return self.level[pin]
+
+    def classification(self):
+        return (mask(3, 5, 7, 9, 11, 14),
+                mask(2, 4, 6, 10, 12, 15), 16)
+
+
 MODELS = [
     (Counter192or193(16), "193"),
     (Counter192or193(10), "192"),
@@ -2433,6 +4004,74 @@ MODELS = [
     (Shift4094(y_classified_output=True), "4094"),
     (Buf4502(), "4502"),
     (Buf4502(y_classified_output=True), "4502"),
+    # Batch B-74 (catalogue completion, combinational + latches)
+    (QuadGate("74HC03", QG_PAIRS, NAND, QG_IN, QG_OUT, od=True), "03"),
+    (HexInverterOD(), "05"),
+    (QuadGate("74HC09", QG_PAIRS, AND, QG_IN, QG_OUT, od=True), "09"),
+    (QuadGate("74HC33", N02_PAIRS, NOR, N02_IN, N02_OUT, od=True), "33"),
+    (QuadGate("74HC266", [(1, 2, 3), (5, 6, 4), (8, 9, 10), (12, 13, 11)],
+              lambda a, b: 1 - (a ^ b), mask(1, 2, 5, 6, 8, 9, 12, 13),
+              mask(3, 4, 10, 11), od=True), "266"),
+    (CombGate([((1, 2, 3, 12, 13), 5), ((4, 8, 9, 10, 11), 6)],
+              lambda b: 0 if any(b) else 1), "260"),
+    (Decoder137(), "137"),
+    (Priority147(), "147"),
+    (Priority148(), "148"),
+    (Carry182(), "182"),
+    (Decoder238(), "238"),
+    (Latch259(), "259"),
+    (Latch375(), "375"),
+    (Reg378(), "378"),
+    (Reg379(), "379"),
+    (MuxReg399(), "399"),
+    # Batch B-74 (catalogue completion, sequential)
+    (DualJK107(), "107"),
+    (DualJK109(), "109"),
+    (DualJK113(), "113"),
+    (Counter191(10), "190"),
+    (Divider294(), "294"),
+    (DualDecade390(), "390"),
+    (Counter590(), "590"),
+    (Counter590(y_classified_output=True), "590"),
+    (Shift594(), "594"),
+    (PISO597(), "597"),
+    (DownCounter(True), "40102"),
+    (DownCounter(False), "40103"),
+    # Batch B-CD (catalogue completion)
+    (CombGate(CDG, lambda b: 0 if any(b) else 1), "4001"),
+    (CombGate([((2, 3, 4, 5), 1), ((9, 10, 11, 12), 13)],
+              lambda b: 0 if any(b) else 1), "4002"),
+    (CombGate([((2, 3, 4, 5), 1), ((9, 10, 11, 12), 13)],
+              lambda b: 1 if any(b) else 0), "4072"),
+    (CombGate([((1, 2, 8), 9), ((3, 4, 5), 6), ((11, 12, 13), 10)],
+              lambda b: 1 if all(b) else 0), "4073"),
+    (NorOr4078(), "4078"),
+    (Adder4008(), "4008"),
+    (Select4019(), "4019"),
+    (Counter4022(), "4022"),
+    (Ripple4024(), "4024"),
+    (DualJK4027(), "4027"),
+    (Gate4048(), "4048"),
+    (Latch4099(), "4099"),
+    (Selector4512(), "4512"),
+    (Down4522(True), "4522"),
+    (Down4522(False), "4526"),
+    (Priority4532(), "4532"),
+    (Adder4560(), "4560"),
+    (Mux40257(), "257"),  # CD40257B: folded twin
+    # Batch C (irregular power maps)
+    (DualJK73(), "73"),
+    (Latch77(), "77"),
+    (DualJK78(), "78"),
+    (DualJK76(), "76"),
+    (Counter90(), "90"),
+    (Counter92(), "92"),
+    (Counter93(), "93"),
+    (Shift95(), "95"),
+    (Latch75(), "75"),
+    (Shift96(), "96"),
+    (Buffer4049(True), "4049"),
+    (Buffer4049(False), "4050"),
 ]
 
 EXPECTED_NAMES_CMOS = {
@@ -2466,7 +4105,7 @@ EXPECTED_NAMES_CMOS = {
     "21": "74HC-class 21 (dual 4-in AND)",
     "30": "74HC-class 30 (8-in NAND)",
     "42": "74HC-class 42 (BCD-decimal decoder)",
-    "85": "74HC-class 85 (4-bit comparator)",
+    "85": "74HC-class 85 (4-bit comparator /4063)",
     "139": "74HC-class 139 (dual 2-to-4 decoder /4556)",
     "155": "74HC-class 155 (dual 2-to-4 demux)",
     "156": "74HC-class 156 (dual demux, open-drain)",
@@ -2478,12 +4117,12 @@ EXPECTED_NAMES_CMOS = {
     "164": "74HC-class 164 (8-bit SIPO shift reg)",
     "166": "74HC-class 166 (8-bit PISO shift reg)",
     "174": "74HC-class 174 (hex D flip-flop)",
-    "173": "74HC-class 173 (quad D register, tri)",
+    "173": "74HC-class 173 (quad D register tri /4076)",
     "194": "74HC-class 194 (4-bit universal shift)",
     "195": "74HC-class 195 (4-bit shift reg, J/K)",
     "251": "74HC-class 251 (8-to-1 mux, tri)",
     "253": "74HC-class 253 (dual 4-to-1 mux, tri)",
-    "257": "74HC-class 257 (quad 2-to-1 mux, tri)",
+    "257": "74HC-class 257 (quad mux tri /40257)",
     "258": "74HC-class 258 (quad mux tri, inv)",
     "47": "74HC-class 47 (BCD-7seg dec, act-L)",
     "48": "74HC-class 48 (BCD-7seg decoder)",
@@ -2525,8 +4164,64 @@ EXPECTED_NAMES_CMOS = {
     "4044": "CD4044B (quad SR latch tri, AL)",
     "4094": "CD4094B (shift + latch, tri)",
     "4502": "CD4502B (hex inverter, strobed)",
+    "03": "74HC-class 03 (NAND, open-drain (03/38))",
+    "05": "74HC-class 05 (hex inverter, open-drain)",
+    "09": "74HC-class 09 (quad AND, open-drain)",
+    "33": "74HC-class 33 (quad NOR, open-drain)",
+    "266": "74HC-class 266 (quad XNOR, open-drain)",
+    "260": "74HC-class 260 (dual 5-in NOR)",
+    "137": "74HC-class 137 (3-8 decoder + latch)",
+    "147": "74HC-class 147 (priority encoder)",
+    "148": "74HC-class 148 (priority encoder EI)",
+    "182": "74HC-class 182 (look-ahead carry /40182)",
+    "238": "74HC-class 238 (3-to-8 dec, act-H)",
+    "259": "74HC-class 259 (8-bit addressable latch)",
+    "375": "74HC-class 375 (quad D latch, dual out)",
+    "378": "74HC-class 378 (hex D FF, enable)",
+    "379": "74HC-class 379 (quad D FF, dual out)",
+    "399": "74HC-class 399 (quad mux register)",
+    "107": "74HC-class 107 (dual JK flip-flop)",
+    "109": "74HC-class 109 (dual J-/K flip-flop)",
+    "113": "74HC-class 113 (dual JK, preset)",
+    "190": "74HC-class 190 (CMOS; HC not confirmed)",
+    "294": "74HC-class 294 (prog divider)",
+    "390": "74HC-class 390 (dual decade counter)",
+    "590": "74HC-class 590 (8-bit counter + reg)",
+    "594": "74HC-class 594 (SIPO shift + storage)",
+    "597": "74HC-class 597 (PISO shift + storage)",
+    "40102": "74HC-class 40102 (down counter, BCD)",
+    "40103": "74HC-class 40103 (down counter, bin)",
+    "4001": "CD4001B (quad NOR)",
+    "4002": "CD4002B (dual 4-in NOR)",
+    "4072": "CD4072B (dual 4-in OR)",
+    "4073": "CD4073B (triple 3-in AND)",
+    "4078": "CD4078B (8-in NOR/OR)",
+    "4008": "CD4008B (4-bit full adder)",
+    "4019": "CD4019B (quad AND-OR select)",
+    "4022": "CD4022B (octal counter/divider)",
+    "4024": "CD4024B (7-stage ripple ctr)",
+    "4027": "CD4027B (dual JK flip-flop)",
+    "4048": "CD4048B (multifunction gate)",
+    "4099": "CD4099B (8-bit latch /4724)",
+    "4512": "CD4512B (8-ch data selector)",
+    "4522": "CD4522B (down counter, BCD)",
+    "4526": "CD4526B (down counter, bin)",
+    "4532": "CD4532B (priority encoder)",
+    "4560": "CD4560B (BCD adder)",
+    "73": "74HC-class 73 (dual JK flip-flop)",
+    "77": "74HC-class 77 (quad D latch)",
+    "78": "74HC-class 78 (dual JK, preset)",
+    "76": "74HC-class 76 (dual JK, preset/clr)",
+    "90": "74HC-class 90 (decade counter)",
+    "92": "74HC-class 92 (divide-by-12 ctr)",
+    "93": "74HC-class 93 (binary counter)",
+    "95": "74HC-class 95 (4-bit shift register)",
+    "75": "74HC-class 75 (quad D latch)",
+    "96": "74HC-class 96 (5-bit shift register)",
+    "4049": "74HC-class 4049 (hex inverter buffer)",
+    "4050": "74HC-class 4050 (hex buffer)",
 }
-EXPECTED_MODULUS = {"193": 16, "192": 10, "191": 16}
+EXPECTED_MODULUS = {"193": 16, "192": 10, "191": 16, "190": 10}
 
 
 def main():

@@ -271,16 +271,29 @@ static int contact_to_pin(int contact, int span)
 	return contact <= 4 ? contact : contact - 8;
 }
 
-typedef struct { const char *name; uint8_t vcc, gnd, span; } powermap_t;
+typedef struct { const char *name; uint8_t vcc, gnd, span; uint16_t nc; } powermap_t;
 
-/* Socket contacts, pin-1-aligned (plan Appendix B). */
+/* Socket contacts, pin-1-aligned (plan Appendix B). The nc field
+ * is a contact bitmask (bit = contact - 1) of contacts that are
+ * NC on every part with this map; Stage 1's GND-only fallback
+ * uses it to stay unique (see analyze_and_report). */
 static const powermap_t MAPS[] = {
-	{ "Standard DIP-16",                 16,  8, 16 },
-	{ "Standard DIP-14",                 16,  7, 14 },
-	{ "Standard DIP-8 (also CD40107)",   16,  4,  8 },
-	{ "74x73 / 74x77",                    4, 13, 14 },
-	{ "74x90 / 92 / 93",                  5, 12, 14 }, /* GND = pin 10 -> contact 12 */
-	{ "74x76",                            5, 13, 16 },
+	{ "Standard DIP-16",                 16,  8, 16, 0 },
+	{ "Standard DIP-14",                 16,  7, 14, 0 },
+	{ "Standard DIP-8",   16,  4,  8, 0 },
+	{ "74x73 / 74x77",                    4, 13, 14, 0 },
+	{ "74x90 / 92 / 93",                  5, 12, 14, 0 }, /* GND = pin 10 -> contact 12 */
+	{ "74x76",                            5, 13, 16, 0 },
+	/* CD4049B / CD4050B and 74HC4049 / 74HC4050: VDD on pin 1,
+	 * VSS on pin 8 (TI SCHS046K / SCHS101D, Nexperia 74HC4049 /
+	 * 74HC4050 datasheets), pins 13 and 16 NC. Without the nc
+	 * mask, this map's (span 16, GND 8) signature would collide
+	 * with Standard DIP-16 in the GND-only fallback below. */
+	{ "CD4049 / CD4050",                  1,  8, 16, 0x9000 }, /* contacts 13, 16 */
+	/* 74HC75 / 74HC96: VCC on pin 5, GND on pin 12 (Nexperia
+	 * 74HC75 pin description; TI SN74LS96 datasheet). The last
+	 * free slot in the library index's 3-bit map field. */
+	{ "74x75 / 74x96",                    5, 12, 16, 0 },
 };
 #define NMAPS (sizeof(MAPS) / sizeof(MAPS[0]))
 
@@ -576,7 +589,7 @@ static void stage2_family(const powermap_t *m, int span,
 	/* Family signature: drive each INPUT pin LOW for 10 us,
 	 * release it, and sample the node at ~3 us; the verdict
 	 * threshold is 0.50 V (see RELEASE_LS_MV). */
-	printf("  Release test (INPUT pins): LOW 10 us, sample ~3 us, thr 0.50 V.\r\n");
+	printf("  Release test (INPUT): LOW 10 us, sample ~3 us, thr 0.50 V.\r\n");
 	int ls = 0, cmos = 0;
 	for (int pin = 1; pin <= span && pwr_active; pin++) {
 		int c = pin_to_contact(pin, span);
@@ -849,18 +862,21 @@ typedef struct {
 } libentry_t;
 
 /* The step tables and the library index live in the generated
- * block below (PK1 packing: one shared (mask, values) dictionary
- * plus one byte stream per entry — see tools/gen_library.py).
+ * block below (PK1 packing for the steps themselves; a tuple
+ * index — unique (in, out) mask pairs plus per-entry kind /
+ * map / tri-state flags — for the rows; PK3 records on the
+ * slave for the non-resident entries: see tools/gen_library.py).
  * The tables' design notes (counter discrimination, the staggered
  * quad-gate rounds, the tri-state Z proofs) are in the Stage-4
  * header comment above and in tools/library_def.py. */
 
 /* ==== GENERATED LIBRARY DATA — do not edit by hand.
  * Source: tools/library_def.py, packed by tools/gen_library.py
- * (format PK1 + packed index + slave residency: see
+ * (format PK1 + tuple index + PK3 slave store: see
  * gen_library.py). Regenerate with:
  *   (cd firmware/poc && python3 tools/gen_library.py) */
-#define NLIB 89
+#define NLIB 145
+#define S4_NRES 5
 static const uint32_t S4_DICT[] = {
 	0x1B1B1910u, 0x1B1B030Au, 0x1B1B1019u, 0x1B1B0A03u,
 	0x67190418u, 0x67194618u, 0x04000000u, 0x04000400u,
@@ -886,147 +902,123 @@ static const uint8_t S4_STRS[] = {
 	0x00, 0x68, 0x65, 0x78, 0x20, 0x69, 0x6E, 0x76, 0x65, 0x72, 0x74, 0x65,
 	0x72, 0x00,
 };
-/* Packed index: 4 uint16 per entry — in_mask, out_mask,
- * qpack_lo, qpack_hi|kind<<4|map<<9|tri<<11|slave<<12.
- * S4_MOFF holds the S4_BLOB stream offsets of the
- * master-resident rows only, in row order. lib_get(). */
-static const uint16_t S4_LIB[] = {
-	0x6719, 0x1866, 0x9843, 0x0003, /* 193 */
-	0x6719, 0x1866, 0x9843, 0x1003, /* 192 (slave) */
-	0x6719, 0x1866, 0x9843, 0x1003, /* 191 (slave) */
-	0x1B1B, 0x04A4, 0x0000, 0x0210, /* 00 */
-	0x1B1B, 0x04A4, 0x0000, 0x0220, /* 08 */
-	0x1B1B, 0x04A4, 0x0000, 0x0230, /* 32 */
-	0x1B1B, 0x04A4, 0x0000, 0x1240, /* 86 (slave) */
-	0x0DB6, 0x1209, 0x0000, 0x1250, /* 02 (slave) */
-	0x1515, 0x0AAA, 0x0000, 0x0260, /* 04 */
-	0x1B1B, 0x04A4, 0x0000, 0x1A70, /* 125 (slave) */
-	0x1B1B, 0x04A4, 0x0000, 0x1A80, /* 126 (slave) */
-	0x003F, 0x7F40, 0x0000, 0x1090, /* 138 (slave) */
-	0x7637, 0x0948, 0x0000, 0x1090, /* 157 (slave) */
-	0x037F, 0x7C00, 0xB1AE, 0x1095, /* 160 (slave) */
-	0x037F, 0x7C00, 0xB1AE, 0x1095, /* 161 (slave) */
-	0x7E3F, 0x0140, 0x0000, 0x1090, /* 165 (slave) */
-	0x1919, 0x6666, 0x0000, 0x1090, /* 175 (slave) */
-	0x3E00, 0x417F, 0x0000, 0x1890, /* 595 (slave) */
-	0x1E0F, 0x01B0, 0x0000, 0x1290, /* 74 (slave) */
-	0x7E0F, 0x0170, 0x0000, 0x1090, /* 112 (slave) */
-	0x0C00, 0x737F, 0x0000, 0x10A0, /* 4060 (slave) */
-	0x007F, 0x7F00, 0x0000, 0x10A0, /* 4511 (slave) */
-	0x007F, 0x7F00, 0x0000, 0x10A0, /* 4543 (slave) */
-	0x171F, 0x08A0, 0x0000, 0x1290, /* 10 (slave) */
-	0x171F, 0x08A0, 0x0000, 0x1290, /* 27 (slave) */
-	0x1C9F, 0x0320, 0x0000, 0x1290, /* 4075 (slave) */
-	0x1B1B, 0x00A0, 0x0000, 0x1290, /* 20 (slave) */
-	0x1B1B, 0x00A0, 0x0000, 0x1290, /* 21 (slave) */
-	0x0C3F, 0x0080, 0x0000, 0x1290, /* 30 (slave) */
-	0x7800, 0x077F, 0x0000, 0x1090, /* 42 (slave) */
-	0x7F0F, 0x0070, 0x0000, 0x1090, /* 85 (slave) */
-	0x7007, 0x0F78, 0x0000, 0x1090, /* 139 (slave) */
-	0x7007, 0x0F78, 0x0000, 0x1090, /* 155 (slave) */
-	0x7007, 0x0F78, 0x0000, 0x1890, /* 156 (slave) */
-	0x7637, 0x0948, 0x0000, 0x1090, /* 158 (slave) */
-	0x6E37, 0x1148, 0x0000, 0x1090, /* 279 (slave) */
-	0x1F8B, 0x0030, 0x0000, 0x1290, /* 280 (slave) */
-	0x037F, 0x7C00, 0xB1AE, 0x1095, /* 162 (slave) */
-	0x037F, 0x7C00, 0xB1AE, 0x1095, /* 163 (slave) */
-	0x0183, 0x1E3C, 0x0000, 0x1290, /* 164 (slave) */
-	0x6F7F, 0x1000, 0x0000, 0x1090, /* 166 (slave) */
-	0x352D, 0x4A52, 0x0000, 0x1090, /* 174 (slave) */
-	0x7F43, 0x003C, 0x0000, 0x1890, /* 173 (slave) */
-	0x077F, 0x7800, 0x0000, 0x1090, /* 194 (slave) */
-	0x037F, 0x7C00, 0x0000, 0x1090, /* 195 (slave) */
-	0x7F4F, 0x0030, 0x0000, 0x1890, /* 251 (slave) */
-	0x7E3F, 0x0140, 0x0000, 0x1890, /* 253 (slave) */
-	0x7637, 0x0948, 0x0000, 0x1890, /* 257 (slave) */
-	0x7637, 0x0948, 0x0000, 0x1890, /* 258 (slave) */
-	0x007F, 0x7F00, 0x0000, 0x1890, /* 47 (slave) */
-	0x007F, 0x7F00, 0x0000, 0x1090, /* 48 (slave) */
-	0x6A2B, 0x1554, 0x0000, 0x1890, /* 365 (slave) */
-	0x6A2B, 0x1554, 0x0000, 0x1890, /* 366 (slave) */
-	0x6A2B, 0x1554, 0x0000, 0x1890, /* 367 (slave) */
-	0x6A2B, 0x1554, 0x0000, 0x1890, /* 368 (slave) */
-	0x1803, 0x07BC, 0x1483, 0x1293, /* 393 (slave) */
-	0x19B3, 0x060C, 0x0000, 0x12A0, /* 4011 (slave) */
-	0x0F1E, 0x1001, 0x0000, 0x12A0, /* 4012 (slave) */
-	0x1C9F, 0x0320, 0x0000, 0x12A0, /* 4023 (slave) */
-	0x1C9F, 0x0320, 0x0000, 0x12A0, /* 4025 (slave) */
-	0x19B3, 0x060C, 0x0000, 0x12A0, /* 4030 (slave) */
-	0x19B3, 0x060C, 0x0000, 0x12A0, /* 4071 (slave) */
-	0x19B3, 0x060C, 0x0000, 0x12A0, /* 4077 (slave) */
-	0x19B3, 0x060C, 0x0000, 0x12A0, /* 4081 (slave) */
-	0x0F1E, 0x1001, 0x0000, 0x12A0, /* 4082 (slave) */
-	0x1FB3, 0x000C, 0x0000, 0x12A0, /* 4085 (slave) */
-	0x1FB3, 0x0004, 0x0000, 0x12A0, /* 4086 (slave) */
-	0x060C, 0x19B3, 0x0000, 0x12A0, /* 4041 (slave) */
-	0x07BC, 0x1803, 0x0000, 0x12A0, /* 4013 (slave) */
-	0x1E00, 0x617F, 0x0000, 0x10A0, /* 4028 (slave) */
-	0x7007, 0x0F78, 0x0000, 0x10A0, /* 4555 (slave) */
-	0x6161, 0x1E1E, 0x0000, 0x10A0, /* 4015 (slave) */
-	0x7000, 0x0F7F, 0x0000, 0x10A0, /* 4017 (slave) */
-	0x0600, 0x797F, 0x0000, 0x10A0, /* 4020 (slave) */
-	0x0600, 0x797F, 0x0000, 0x10A0, /* 4040 (slave) */
-	0x7779, 0x0806, 0x0000, 0x10A0, /* 4021 (slave) */
-	0x7779, 0x0806, 0x0000, 0x10A0, /* 4014 (slave) */
-	0x4007, 0x3F78, 0x0000, 0x10A0, /* 4026 (slave) */
-	0x6007, 0x1F78, 0x0000, 0x10A0, /* 4033 (slave) */
-	0x5B1D, 0x2462, 0x3966, 0x10A1, /* 4029 (slave) */
-	0x5B1D, 0x2462, 0x3966, 0x10A1, /* 4510 (slave) */
-	0x5B1D, 0x2462, 0x3966, 0x10A1, /* 4516 (slave) */
-	0x4307, 0x3C78, 0x0000, 0x10A0, /* 4518 (slave) */
-	0x4307, 0x3C78, 0x0000, 0x10A0, /* 4520 (slave) */
-	0x3078, 0x4F07, 0x0000, 0x10A0, /* 4042 (slave) */
-	0x6C7C, 0x0303, 0x0000, 0x18A0, /* 4043 (slave) */
-	0x6C7C, 0x1301, 0x0000, 0x18A0, /* 4044 (slave) */
-	0x4007, 0x3F78, 0x0000, 0x18A0, /* 4094 (slave) */
-	0x5A2D, 0x2552, 0x0000, 0x18A0, /* 4502 (slave) */
+/* Packed index: S4_TUP holds the unique (in_mask,
+ * out_mask) pairs; S4_TIDX[i] selects entry i's pair;
+ * S4_FLAGS[i] = kind | map<<4 | tristate<<7. Entries
+ * are emitted residents-first: entry i is master-
+ * resident iff i < S4_NRES, and S4_MOFF / S4_QPACK
+ * are indexed directly by i for those rows (stream
+ * offset into S4_BLOB; packed COUNT Q pins). */
+static const uint16_t S4_TUP[] = {
+	0x6719, 0x1866, 0x1B1B, 0x04A4, 0x1515, 0x0AAA, 0x0DB6, 0x1209,
+	0x003F, 0x7F40, 0x7637, 0x0948, 0x037F, 0x7C00, 0x7E3F, 0x0140,
+	0x1919, 0x6666, 0x3E00, 0x417F, 0x1E0F, 0x01B0, 0x7E0F, 0x0170,
+	0x0C00, 0x737F, 0x007F, 0x7F00, 0x171F, 0x08A0, 0x1C9F, 0x0320,
+	0x1B1B, 0x00A0, 0x0C3F, 0x0080, 0x7800, 0x077F, 0x7F0F, 0x0070,
+	0x7007, 0x0F78, 0x6E37, 0x1148, 0x1F8B, 0x0030, 0x0183, 0x1E3C,
+	0x6F7F, 0x1000, 0x352D, 0x4A52, 0x7F43, 0x003C, 0x077F, 0x7800,
+	0x7F4F, 0x0030, 0x6A2B, 0x1554, 0x1803, 0x07BC, 0x19B3, 0x060C,
+	0x0F1E, 0x1001, 0x1FB3, 0x000C, 0x1FB3, 0x0004, 0x060C, 0x19B3,
+	0x07BC, 0x1803, 0x1E00, 0x617F, 0x6161, 0x1E1E, 0x7000, 0x0F7F,
+	0x0600, 0x797F, 0x7779, 0x0806, 0x4007, 0x3F78, 0x6007, 0x1F78,
+	0x5B1D, 0x2462, 0x4307, 0x3C78, 0x3078, 0x4F07, 0x6C7C, 0x0303,
+	0x6C7C, 0x1301, 0x5A2D, 0x2552, 0x1F8F, 0x0030, 0x1E1F, 0x2160,
+	0x1E1F, 0x6160, 0x703F, 0x0F40, 0x4949, 0x3636, 0x3D3D, 0x4242,
+	0x1F89, 0x0036, 0x7C1F, 0x0360, 0x641B, 0x0044, 0x680B, 0x1774,
+	0x7E7F, 0x0100, 0x5F7F, 0x2000, 0x417F, 0x3E00, 0x617F, 0x1E00,
+	0x7000, 0x0E5F, 0x0003, 0x1D34, 0x1F7C, 0x6003, 0x7F7E, 0x0001,
+	0x007E, 0x7F01, 0x363E, 0x4941, 0x607F, 0x1F00, 0x2277, 0x1980,
+	0x0837, 0x3180, 0x89EF, 0x6600, 0x2067, 0x0D80, 0x2061, 0x0D80,
+	0x2007, 0x0D80, 0x01BF, 0x1E00, 0x106E, 0xE781, 0x81EF, 0x7600,
+	0x2554, 0x4A2A,
+};
+static const uint8_t S4_TIDX[] = {
+	0x00, 0x01, 0x01, 0x01, 0x02, 0x00, 0x00, 0x01, 0x03, 0x01, 0x01, 0x04,
+	0x05, 0x06, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0D, 0x0E,
+	0x0E, 0x0F, 0x10, 0x10, 0x11, 0x12, 0x13, 0x14, 0x14, 0x14, 0x05, 0x15,
+	0x16, 0x06, 0x06, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x06, 0x1C, 0x07, 0x05,
+	0x05, 0x0D, 0x0D, 0x1D, 0x1D, 0x1D, 0x1D, 0x1E, 0x1F, 0x20, 0x0F, 0x0F,
+	0x1F, 0x1F, 0x1F, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x14, 0x26,
+	0x27, 0x28, 0x28, 0x29, 0x29, 0x2A, 0x2B, 0x2C, 0x2C, 0x2C, 0x2D, 0x2D,
+	0x2E, 0x2F, 0x30, 0x2A, 0x31, 0x01, 0x02, 0x01, 0x03, 0x1F, 0x32, 0x04,
+	0x33, 0x34, 0x35, 0x04, 0x14, 0x36, 0x19, 0x08, 0x37, 0x38, 0x39, 0x0A,
+	0x00, 0x3A, 0x3B, 0x09, 0x09, 0x3C, 0x3D, 0x3D, 0x1F, 0x20, 0x20, 0x0F,
+	0x20, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x3D, 0x45, 0x45, 0x34,
+	0x46, 0x47, 0x48, 0x47, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F, 0x50,
+	0x50,
+};
+static const uint8_t S4_FLAGS[] = {
+	0x00, 0x11, 0x12, 0x13, 0x16, 0x00, 0x00, 0x14, 0x15, 0x97, 0x98, 0x09,
+	0x09, 0x09, 0x09, 0x09, 0x09, 0x89, 0x19, 0x09, 0x0A, 0x0A, 0x0A, 0x19,
+	0x19, 0x19, 0x19, 0x19, 0x19, 0x09, 0x09, 0x09, 0x09, 0x89, 0x09, 0x09,
+	0x19, 0x09, 0x09, 0x19, 0x09, 0x09, 0x89, 0x09, 0x09, 0x89, 0x89, 0x89,
+	0x89, 0x89, 0x09, 0x89, 0x89, 0x89, 0x89, 0x19, 0x1A, 0x1A, 0x1A, 0x1A,
+	0x1A, 0x1A, 0x1A, 0x1A, 0x1A, 0x1A, 0x1A, 0x1A, 0x1A, 0x0A, 0x0A, 0x0A,
+	0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A,
+	0x0A, 0x8A, 0x8A, 0x8A, 0x8A, 0x99, 0x99, 0x99, 0x99, 0x99, 0x19, 0x09,
+	0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x19, 0x09, 0x19,
+	0x00, 0x89, 0x09, 0x89, 0x09, 0x09, 0x09, 0x09, 0x1A, 0x1A, 0x1A, 0x1A,
+	0x1A, 0x0A, 0x0A, 0x0A, 0x1A, 0x0A, 0x8A, 0x0A, 0x8A, 0x0A, 0x0A, 0x0A,
+	0x0A, 0x39, 0x39, 0x39, 0x59, 0x49, 0x49, 0x49, 0x19, 0x79, 0x79, 0x69,
+	0x69,
 };
 static const uint16_t S4_MOFF[] = {
 	0x0000, 0x0014, 0x001D, 0x0026, 0x002F,
 };
+static const uint32_t S4_QPACK[] = {
+	0x00039843u, 0x00000000u, 0x00000000u, 0x00000000u,
+	0x00000000u,
+};
 /* ==== END GENERATED LIBRARY DATA ==== */
 
-/* Unpack index row idx into a working entry. Master-resident
- * rows resolve against S4_DICT / S4_BLOB / S4_STRS; slave rows
- * come back with steps == NULL and are completed by s4_fetch(). */
+/* Unpack index row idx into a working entry. Rows are emitted
+ * residents-first: master-resident rows (idx < S4_NRES) resolve
+ * against S4_DICT / S4_BLOB / S4_STRS and carry their COUNT Q
+ * pins in S4_QPACK; slave rows come back with steps == NULL and
+ * are completed by s4_fetch(). */
 static void lib_get(unsigned idx, libentry_t *e)
 {
-	const uint16_t *r = &S4_LIB[4 * idx];
-	uint32_t qp = (uint32_t)r[2] | ((uint32_t)(r[3] & 0xF) << 16);
-	e->in_mask = r[0];
-	e->out_mask = r[1];
-	for (int j = 0; j < 4; j++)
-		e->q[j] = (uint8_t)((qp >> (5 * j)) & 0x1F);
-	e->kind = (uint8_t)((r[3] >> 4) & 0x1F);
-	e->map_idx = (uint8_t)((r[3] >> 9) & 3);
-	e->tristate = (uint8_t)((r[3] >> 11) & 1);
+	e->in_mask = S4_TUP[2 * S4_TIDX[idx]];
+	e->out_mask = S4_TUP[2 * S4_TIDX[idx] + 1];
+	{
+		uint8_t fl = S4_FLAGS[idx];
+		e->kind = (uint8_t)(fl & 0xF);
+		e->map_idx = (uint8_t)((fl >> 4) & 7);
+		e->tristate = (uint8_t)((fl >> 7) & 1);
+	}
 	e->base = NULL;
 	e->label = NULL;
 	e->steps = NULL;
 	e->dict = NULL;
-	if ((r[3] >> 12) & 1) return;    /* slave-resident */
+	for (int j = 0; j < 4; j++) e->q[j] = 0;
+	if (idx >= S4_NRES) return;    /* slave-resident */
 	e->dict = S4_DICT;
-	/* Stream offset and strings: S4_MOFF and S4_STRS hold one
-	 * slot per master-resident row, in index order — walk. */
-	unsigned mi = 0;
+	{
+		uint32_t qp = S4_QPACK[idx];
+		for (int j = 0; j < 4; j++)
+			e->q[j] = (uint8_t)((qp >> (5 * j)) & 0x1F);
+	}
+	/* Strings: S4_STRS holds one (base, label) pair per
+	 * master-resident row, in index order — walk. */
 	const uint8_t *p = S4_STRS;
 	for (unsigned k = 0; k < idx; k++) {
-		if ((S4_LIB[4 * k + 3] >> 12) & 1) continue;
-		mi++;
 		p += strlen((const char *)p) + 1;
 		p += strlen((const char *)p) + 1;
 	}
-	e->steps = S4_BLOB + S4_MOFF[mi];
+	e->steps = S4_BLOB + S4_MOFF[idx];
 	e->base = (const char *)p;
 	e->label = (const char *)p + strlen((const char *)p) + 1;
 }
 
-/* Slave-resident entries (Phase 2b): the entry's image — pair
- * table, strings and PK1 stream — lives in the slave's flash
- * and is fetched ONCE over CMD_FETCH into RAM; execution is
- * local, so step timing never crosses the bus. A failed fetch
- * skips the entry (the caller says so); a fetched entry is
- * indistinguishable from a master-resident one downstream. */
+/* Slave-resident entries: the entry's image — pair table,
+ * COUNT Q pins, strings and PK1 stream — lives in the slave's
+ * flash as a compact PK3 record and is expanded by the slave
+ * into this image format, then fetched ONCE over CMD_FETCH
+ * into RAM; execution is local, so step timing never crosses
+ * the bus. A failed fetch skips the entry (the caller says so);
+ * a fetched entry is indistinguishable from a master-resident
+ * one downstream. Image layout: [total u16][npairs u8]
+ * [qpack u32][pairs u32 x n][base NUL][label NUL][stream]. */
 #define FETCH_IMG_MAX 320
 #define FETCH_MAX_PAIRS 56
 static uint8_t  fetch_img[FETCH_IMG_MAX];
@@ -1047,12 +1039,20 @@ static int s4_fetch(unsigned idx, libentry_t *e)
 		got = (uint16_t)(got + f.len);
 		if (total == 0) {
 			total = (uint16_t)(fetch_img[0] | (fetch_img[1] << 8));
-			if (total < 3 || total > FETCH_IMG_MAX) return 0;
+			if (total < 7 || total > FETCH_IMG_MAX) return 0;
 		}
 	}
 	uint8_t np = fetch_img[2];
 	if (np > FETCH_MAX_PAIRS) return 0;
-	const uint8_t *p = fetch_img + 3;
+	{
+		uint32_t qp = (uint32_t)fetch_img[3] |
+		              ((uint32_t)fetch_img[4] << 8) |
+		              ((uint32_t)fetch_img[5] << 16) |
+		              ((uint32_t)fetch_img[6] << 24);
+		for (int j = 0; j < 4; j++)
+			e->q[j] = (uint8_t)((qp >> (5 * j)) & 0x1F);
+	}
+	const uint8_t *p = fetch_img + 7;
 	for (int i = 0; i < np; i++, p += 4)
 		fetch_pairs[i] = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
 		                 ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -1436,9 +1436,9 @@ static void stage4_identify(const powermap_t *m, int span,
 #ifndef DEBUG
 			/* The OLED name: the composed name, unless it
 			 * wraps past the result screen's 2-line name
-			 * field. Auditing all 267 composed names
-			 * (89 entries x 3 families) against the wrap
-			 * found nine that need 3 lines; each gets a
+			 * field. Auditing all 435 composed names
+			 * (145 entries x 3 families) against the wrap
+			 * found fourteen that need 3 lines; each gets a
 			 * compact two-line form here. The console
 			 * string above (and its sim mirror) is
 			 * untouched in every case. */
@@ -1477,6 +1477,29 @@ static void stage4_identify(const powermap_t *m, int span,
 			           strcmp(e->base, "163") == 0) {
 				snprintf(ui_name, sizeof(ui_name),
 				         "74HC-CLASS 163\nBINARY CTR, SYNC CLR");
+			} else if (e->kind == EK_PART &&
+			           fam_class == FAM_CMOS &&
+			           strcmp(e->base, "182") == 0) {
+				snprintf(ui_name, sizeof(ui_name),
+				         "74HC-CLASS 182 /\nCD40182B CARRY");
+			} else if (e->kind == EK_PART &&
+			           fam_class != FAM_LS &&
+			           fam_class != FAM_CMOS &&
+			           strcmp(e->base, "182") == 0) {
+				snprintf(ui_name, sizeof(ui_name),
+				         "LOOK-AHEAD CARRY 182\n(FAMILY INDET.)");
+			} else if (e->kind == EK_PART &&
+			           fam_class != FAM_LS &&
+			           fam_class != FAM_CMOS &&
+			           strcmp(e->base, "03") == 0) {
+				snprintf(ui_name, sizeof(ui_name),
+				         "NAND OPEN-DRAIN 03/38\n(FAMILY INDET.)");
+			} else if (e->kind == EK_PART &&
+			           fam_class != FAM_LS &&
+			           fam_class != FAM_CMOS &&
+			           strcmp(e->base, "05") == 0) {
+				snprintf(ui_name, sizeof(ui_name),
+				         "HEX INVERTER, OD\n(FAMILY INDET.)");
 			} else if (e->kind == EK_PART &&
 			           fam_class != FAM_LS &&
 			           fam_class != FAM_CMOS &&
@@ -1519,7 +1542,7 @@ static void stage4_identify(const powermap_t *m, int span,
 	}
 	if (!pwr_active) return;
 	if (!eligible)
-		printf("[SCAN] Stage 4: no entry matches this pin pattern.\r\n");
+		printf("[SCAN] Stage 4: no entry matches the pattern.\r\n");
 	else if (!identified)
 		printf("[SCAN] Stage 4: no match - fingerprint stands.\r\n");
 }
@@ -1557,11 +1580,11 @@ static void run_powered_stages(const powermap_t *m, int span)
 		 * 7/8, which is all the console line needs to add. */
 		printf("[SCAN] Stage 2: SKIPPED - map \"%s\" : VCC contact %d, GND %d (fitted: VCC 16, GND 7/8).\r\n",
 		       m->name, m->vcc, m->gnd);
-		printf("[SCAN] No power applied. (Full Lite-16: all nine MOSFETs.)\r\n");
+		printf("[SCAN] No power applied. (Full Lite-16: 9 MOSFETs.)\r\n");
 		return;
 	}
 
-	printf("[SCAN] Stage 2: applying power (GND first, then VCC)\r\n");
+	printf("[SCAN] Stage 2: power up (GND first, then VCC)\r\n");
 #ifndef DEBUG
 	ui_note("STAGE 2: POWER ON");
 	ui_progress(18, 20);
@@ -1633,7 +1656,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 			}
 		}
 	}
-	printf("[SCAN] POC ends at Stage 4 (3 of 9 gates fitted).\r\n");
+	printf("[SCAN] POC ends at Stage 4 (3/9 gates fitted).\r\n");
 }
 
 /*
@@ -1760,11 +1783,24 @@ static void analyze_and_report(void)
 		 * (every map's VCC pin must at least be present on the
 		 * die; an unpopulated contact 16 means this is not a
 		 * whole, seated part). An ambiguous GND-only signature
-		 * still matches nothing. */
+		 * still matches nothing.
+		 *
+		 * The CD4049/CD4050 map shares (span 16, GND 8) with
+		 * Standard DIP-16, which would make every TTL-type
+		 * DIP-16 part ambiguous here and unmatchable. The maps
+		 * are still separable unpowered: on a 4049/4050 the
+		 * contacts 13 and 16 are NC, while on a standard part
+		 * both are populated (13 is a signal pin, 16 is VCC).
+		 * So a candidate map whose nc contacts are populated
+		 * is contradicted by the census and drops out. */
+		uint16_t pop_mask = 0;
+		for (int c = 1; c <= 16; c++)
+			if (populated[c]) pop_mask |= (uint16_t)(1u << (c - 1));
 		const powermap_t *cand = NULL;
 		int n = 0;
 		for (unsigned i = 0; i < NMAPS; i++) {
-			if (MAPS[i].span == span && MAPS[i].gnd == gnd_node) {
+			if (MAPS[i].span == span && MAPS[i].gnd == gnd_node &&
+			    !(MAPS[i].nc & pop_mask)) {
 				cand = &MAPS[i];
 				n++;
 			}
@@ -1835,7 +1871,7 @@ int main(void)
 
 	int boot_power_ok = 1; /* cleared if the slave's VCC gate
 	                        * cannot be confirmed OFF at boot */
-	printf("\r\n[BOOT] Master ready: CH32V003 @ 48 MHz, Stages 0-4.\r\n");
+	printf("\r\n[BOOT] Master ready: CH32V003 @ 48 MHz.\r\n");
 	printf("[BOOT] Slave check ... ");
 	frame_t f;
 	if (bus_cmd(CMD_PING, NULL, 0, &f) && f.len >= 1 && f.payload[0] == BUS_ACK) {
@@ -1861,7 +1897,7 @@ int main(void)
 			printf("[BOOT] Slave: POLL not answered.\r\n");
 		}
 	} else {
-		printf("NO RESPONSE (check PC6 bus wire and slave power).\r\n");
+		printf("NO RESPONSE (check PC6 wire and slave power).\r\n");
 	}
 	printf("[BOOT] Gates: VCC 16 (slave PC0), GND 8 (PD0), 7 (PC3); all OFF.\r\n");
 	/* Gate sanity at boot, fail closed: note whether the

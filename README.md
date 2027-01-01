@@ -23,7 +23,7 @@ Results appear on a 0.96″ OLED (SSD1306/SSD1315): the part name, function, pow
 
 ## Coverage
 
-- **89 test entries covering 97 part numbers** across 74HC, 74LS and CD4000 — gates, flip-flops, counters, shift registers, muxes, decoders and display drivers, every pinout audited against its manufacturer's datasheet
+- **145 test entries covering 161 part numbers** across 74HC, 74LS and CD4000 — gates, flip-flops, counters, shift registers, muxes, decoders and display drivers, every pinout audited against its manufacturer's datasheet
 - DIP-14 and DIP-16 in the current breadboard build (3 of the 9 power-routing channels fitted — enough for every standard power map); DIP-8 and the irregular maps (74x73, CD4049…) arrive with the full routing
 - Not everything is testable, and the tester says so: the CD4046's PLL has no truth table, so it gets a fingerprint, not a name
 

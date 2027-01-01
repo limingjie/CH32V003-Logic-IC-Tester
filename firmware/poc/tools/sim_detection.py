@@ -27,13 +27,15 @@ same populated rule, span rule, clear-winner node rule
 GND_CLAMP_MV = 3800
 VCC_CLAMP_MV = 1200
 
-MAPS = [  # (name, vcc contact, gnd contact, span) — plan Appendix B
-    ("Standard DIP-16",               16,  8, 16),
-    ("Standard DIP-14",               16,  7, 14),
-    ("Standard DIP-8 (also CD40107)", 16,  4,  8),
-    ("74x73 / 74x77",                  4, 13, 14),
-    ("74x90 / 92 / 93",                5, 12, 14),
-    ("74x76",                          5, 13, 16),
+MAPS = [  # (name, vcc contact, gnd contact, span, nc contacts)
+    ("Standard DIP-16",               16,  8, 16, set()),
+    ("Standard DIP-14",               16,  7, 14, set()),
+    ("Standard DIP-8", 16,  4,  8, set()),
+    ("74x73 / 74x77",                  4, 13, 14, set()),
+    ("74x90 / 92 / 93",                5, 12, 14, set()),
+    ("74x76",                          5, 13, 16, set()),
+    ("CD4049 / CD4050",                1,  8, 16, {13, 16}),
+    ("74x75 / 74x96",                  5, 12, 16, set()),
 ]
 
 SPAN_SETS = {
@@ -122,14 +124,30 @@ def analyze(gnd_mv, vcc_mv):
     vcc_node = pick_node(vcc_cnt, pop_count)
 
     hit = None
+    provisional = False
     if gnd_node and vcc_node:
-        for name, v, g, s in MAPS:
+        for name, v, g, s, nc in MAPS:
             if s == span and v == vcc_node and g == gnd_node:
                 hit = name
                 break
+    if not hit and gnd_node and not vcc_node and populated[16]:
+        # Plan §7 GND-only fallback (TTL-type parts have no VCC
+        # diode): the (span, GND) signature must name exactly one
+        # map after dropping maps whose NC contacts are populated
+        # (the CD4049/CD4050 map shares (16, 8) with Standard
+        # DIP-16 but has contacts 13/16 NC, which a standard part
+        # populates).
+        populated_contacts = {c for c in range(1, 17) if populated[c]}
+        cands = [name for name, v, g, s, nc in MAPS
+                 if s == span and g == gnd_node
+                 and not (nc & populated_contacts)]
+        if len(cands) == 1:
+            hit = cands[0]
+            provisional = True
 
     return {
         "verdict": hit if hit else "NO MATCH",
+        "provisional": provisional,
         "span": span,
         "pop_count": pop_count,
         "gnd_pin": contact_to_pin(gnd_node, span) if gnd_node else None,
@@ -142,7 +160,7 @@ def analyze(gnd_mv, vcc_mv):
 
 
 CASES = [
-    # (label, populated, vcc contact, gnd contact, expected dict)
+    # (label, populated, vcc contact, gnd contact, expected dict[, cmos])
     ("74HC73 (DIP-14, VCC pin 4 / GND pin 11)",
      SPAN_SETS[14], 4, 13,
      {"verdict": "74x73 / 74x77", "span": 14, "gnd_pin": 11, "vcc_pin": 4}),
@@ -151,7 +169,7 @@ CASES = [
      {"verdict": "Standard DIP-14", "span": 14, "gnd_pin": 7, "vcc_pin": 14}),
     ("DIP-8 part (VCC pin 8 / GND pin 4)",
      SPAN_SETS[8], 16, 4,
-     {"verdict": "Standard DIP-8 (also CD40107)", "span": 8, "gnd_pin": 4, "vcc_pin": 8}),
+     {"verdict": "Standard DIP-8", "span": 8, "gnd_pin": 4, "vcc_pin": 8}),
     ("74HC21 DIP-14 with NC pins 9 and 11 (contacts 11, 13)",
      SPAN_SETS[14] - {11, 13}, 16, 7,
      {"verdict": "Standard DIP-14", "span": 14, "gnd_pin": 7, "vcc_pin": 14}),
@@ -161,13 +179,35 @@ CASES = [
     ("74HC76 (DIP-16, VCC pin 5 / GND pin 13) [bonus]",
      SPAN_SETS[16], 5, 13,
      {"verdict": "74x76", "span": 16, "gnd_pin": 13, "vcc_pin": 5}),
+    ("CD4049B (DIP-16, VDD pin 1 / VSS pin 8, pins 13+16 NC)",
+     SPAN_SETS[16] - {13, 16}, 1, 8,
+     {"verdict": "CD4049 / CD4050", "span": 16, "gnd_pin": 8, "vcc_pin": 1}),
+    ("TTL-type DIP-16 (e.g. 74LS174: no VCC diode, GND-only fallback)",
+     SPAN_SETS[16], 16, 8,
+     {"verdict": "Standard DIP-16", "span": 16, "gnd_pin": 8,
+      "provisional": True}, False),
+    ("TTL-type 4049-shaped part (hypothetical: fallback must not fire)",
+     SPAN_SETS[16] - {13, 16}, 1, 8,
+     {"verdict": "NO MATCH", "provisional": False}, False),
+    ("74HC75 (DIP-16, VCC pin 5 / GND pin 12)",
+     SPAN_SETS[16], 5, 12,
+     {"verdict": "74x75 / 74x96", "span": 16, "gnd_pin": 12, "vcc_pin": 5}),
+    ("TTL-type 74LS75 (GND-only fallback: (16, GND 12) is unique)",
+     SPAN_SETS[16], 5, 12,
+     {"verdict": "74x75 / 74x96", "span": 16, "gnd_pin": 12,
+      "provisional": True}, False),
+    ("74HC93 (DIP-14, VCC pin 5 / GND pin 10, NC pins 4/6/7/13)",
+     SPAN_SETS[14] - {4, 6, 7, 15}, 5, 12,
+     {"verdict": "74x90 / 92 / 93", "span": 14, "gnd_pin": 10, "vcc_pin": 5}),
 ]
 
 
 def main():
     failures = 0
-    for label, populated, vcc, gnd, expected in CASES:
-        result = analyze(*synth_matrices(populated, vcc, gnd))
+    for case in CASES:
+        label, populated, vcc, gnd, expected = case[:5]
+        cmos = case[5] if len(case) > 5 else True
+        result = analyze(*synth_matrices(populated, vcc, gnd, cmos))
         ok = all(result.get(k) == v for k, v in expected.items())
         failures += 0 if ok else 1
         print(f"[{'PASS' if ok else 'FAIL'}] {label}")
@@ -179,7 +219,8 @@ def main():
                   f"VCC pin {result['vcc_pin']} ({result['vcc_cnt']} clamps), "
                   f"empty pins {result['empty_pins'] or 'none'}")
             print(f"       -> Map = \"{result['verdict']}\"" +
-                  (" - exact match" if result["verdict"] != "NO MATCH" else ""))
+                  (" - GND-only provisional match" if result.get("provisional")
+                   else " - exact match" if result["verdict"] != "NO MATCH" else ""))
         if not ok:
             print(f"       EXPECTED: {expected}")
             print(f"       GOT     : {result}")

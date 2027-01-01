@@ -7,8 +7,11 @@
  * packed levels), ALL_OFF, SET_GATES, RELTEST (the §7 release
  * test, executed locally — its ~3 us sample point cannot cross
  * a millisecond bus), FETCH (serve a slave-resident Stage 4
- * library image in <= 20-byte chunks; the master assembles it
- * and executes it locally — this chip still never runs a test).
+ * library entry in <= 20-byte chunks; the entry is stored as a
+ * compact PK3 record — see library_slave.h — and EXPANDED into
+ * the master's fetch image in RAM on first request, so the
+ * master assembles and executes exactly the image it has always
+ * consumed, and this chip still never runs a test).
  *
  * ONE power gate is fitted in this POC build: Q9, the VCC switch
  * for contact 16 — CJ2301 (P-channel, active LOW) on PC0, with a
@@ -147,6 +150,307 @@ static void reply(uint8_t cmd, const uint8_t *pay, uint8_t len)
 	bus_send(cmd, pay, len);
 }
 
+/* ------------------------------------------------------------------ */
+/* PK3 record expansion (library_slave.h)                              */
+/*                                                                     */
+/* A slave-resident entry is stored as a compact record; the image   */
+/* the master fetches — [total u16][npairs u8][qpack u32][pairs      */
+/* u32 x n][base NUL][label NUL][PK1 stream] — is built here, in     */
+/* RAM, the first time an entry is requested, and chunks are         */
+/* served from the buffer. Expansion is a pure function of the       */
+/* record bytes (gen_library.py proves every record expands to       */
+/* the same image the old per-entry image store held), and it        */
+/* happens once per candidate: the ~ms it takes is invisible next    */
+/* to a bus-paced scan.                                              */
+
+#define IMG_MAX 320 /* the master's fetch buffer (main.c) */
+static uint8_t  img_buf[IMG_MAX];
+static int      img_idx = -1; /* entry expanded in img_buf; -1 = none */
+static uint16_t img_total;    /* valid while img_idx >= 0 */
+
+static int pop16(uint16_t m)
+{
+	int n = 0;
+	while (m) { n += (int)(m & 1); m = (uint16_t)(m >> 1); }
+	return n;
+}
+
+/* Mirror of gen_library.py's unpack_values: bit k of `packed` is
+ * the value of the mask's k-th set bit (ascending). */
+static uint16_t unpack_values(uint16_t mask, uint32_t packed)
+{
+	uint16_t v = 0;
+	int k = 0;
+	for (int pin = 0; pin < 16; pin++) {
+		if (mask & (uint16_t)(1u << pin)) {
+			if ((packed >> k) & 1u) v |= (uint16_t)(1u << pin);
+			k++;
+		}
+	}
+	return v;
+}
+
+/* Records lie in index order in S4S_IMAGE; S4S_LEN[i] is
+ * entry i's record length in bytes (0 when the entry is
+ * master-resident), so a record starts at the sum of the
+ * lengths before it and ends S4S_LEN[i] bytes later. */
+static const uint8_t *rec_ptr(unsigned idx)
+{
+	const uint8_t *p = S4S_IMAGE;
+	for (unsigned j = 0; j < idx; j++)
+		p += S4S_LEN[j];
+	return p;
+}
+
+static const uint8_t *rec_end(unsigned idx)
+{
+	return rec_ptr(idx) + S4S_LEN[idx];
+}
+
+/* Read one packed pair at *pp (mask u16 LE + values packed
+ * onto the mask's set bits), advance *pp past it, and return
+ * the pair as (mask << 16) | values. */
+static uint32_t read_packed_pair(const uint8_t **pp)
+{
+	const uint8_t *p = *pp;
+	uint16_t mask = (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
+	p += 2;
+	int nb = (pop16(mask) + 7) / 8;
+	uint32_t packed = 0;
+	for (int b = 0; b < nb; b++)
+		packed |= (uint32_t)p[b] << (8 * b);
+	p += nb;
+	*pp = p;
+	return ((uint32_t)mask << 16) | unpack_values(mask, packed);
+}
+
+/* The idx-th pair of the form-P shared pool (S4S_POOL is a run
+ * of packed pairs, self-delimiting, so this walks). Expansion
+ * runs once per entry and is cached, so the walk is cheap. */
+static uint32_t pool_pair(unsigned idx)
+{
+	const uint8_t *p = S4S_POOL;
+	uint32_t pair = 0;
+	for (unsigned i = 0; i <= idx; i++)
+		pair = read_packed_pair(&p);
+	return pair;
+}
+
+/* Shared tail of the form-S and form-P expansions: the base,
+ * label and PK1 stream follow the pair items in the record
+ * and in the image alike, so copy them verbatim, then fill
+ * the header (total, npairs, qpack from the record). */
+static uint16_t img_finish(unsigned np, const uint8_t *p,
+                           const uint8_t *rend, const uint8_t *rec)
+{
+	unsigned rest = (unsigned)(rend - p);
+	if (7 + 4 * np + rest > IMG_MAX) return 0;
+	memcpy(img_buf + 7 + 4 * np, p, rest);
+	memcpy(img_buf + 3, rec + 2, 4); /* qpack, same byte order */
+	img_buf[2] = (uint8_t)np;
+	{
+		uint16_t total = (uint16_t)(7 + 4 * np + rest);
+		img_buf[0] = (uint8_t)(total & 0xFF);
+		img_buf[1] = (uint8_t)(total >> 8);
+		return total;
+	}
+}
+
+/* Form S: [0x53][npairs][qpack][packed pairs][base][label][stream]
+ * — unpack the pairs, copy qpack / strings / stream verbatim. */
+static uint16_t img_expand_s(const uint8_t *rec, const uint8_t *rend)
+{
+	unsigned np = rec[1];
+	if (np > 56) return 0;
+	const uint8_t *p = rec + 6;
+	uint8_t *w = img_buf + 7;
+	for (unsigned i = 0; i < np; i++) {
+		uint32_t pair = read_packed_pair(&p);
+		w[0] = (uint8_t)(pair & 0xFF);
+		w[1] = (uint8_t)((pair >> 8) & 0xFF);
+		w[2] = (uint8_t)((pair >> 16) & 0xFF);
+		w[3] = (uint8_t)((pair >> 24) & 0xFF);
+		w += 4;
+	}
+	return img_finish(np, p, rend, rec);
+}
+
+/* Form P: [0x50][npairs][qpack][bitmap][items][base][label]
+ * [stream] — like form S, but the bitmap (bit i = pair i, in
+ * dictionary order) marks items that are one-byte references
+ * into the shared pool instead of literal packed pairs. */
+static uint16_t img_expand_p(const uint8_t *rec, const uint8_t *rend)
+{
+	unsigned np = rec[1];
+	if (np > 56) return 0;
+	const uint8_t *bitmap = rec + 6;
+	const uint8_t *p = bitmap + (np + 7) / 8;
+	uint8_t *w = img_buf + 7;
+	for (unsigned i = 0; i < np; i++) {
+		uint32_t pair;
+		if ((bitmap[i >> 3] >> (i & 7)) & 1) {
+			if (*p >= S4S_NPOOL) return 0;
+			pair = pool_pair(*p++);
+		} else {
+			pair = read_packed_pair(&p);
+		}
+		w[0] = (uint8_t)(pair & 0xFF);
+		w[1] = (uint8_t)((pair >> 8) & 0xFF);
+		w[2] = (uint8_t)((pair >> 16) & 0xFF);
+		w[3] = (uint8_t)((pair >> 24) & 0xFF);
+		w += 4;
+	}
+	return img_finish(np, p, rend, rec);
+}
+
+/* Form T: [0x54][set_mask][exp_mask][nsteps][base][label]
+ * [bitstream] — a fixed-mask combinational entry stored as its
+ * truth table. Two passes over the bitstream: collect the
+ * (mask, values) pairs and order them exactly as the packer
+ * orders a dictionary (use count desc, first reference breaks
+ * ties), then emit the PK1 stream against that dictionary. */
+static uint32_t t_pair[56];
+static uint8_t  t_cnt[56];
+static uint16_t t_first[56];
+static uint32_t t_sorted[56];
+
+typedef struct { const uint8_t *d; uint32_t pos; } bitrd_t;
+
+static unsigned bitrd_get(bitrd_t *r, int n)
+{
+	unsigned v = 0;
+	for (int k = 0; k < n; k++) {
+		v |= (unsigned)((r->d[r->pos >> 3] >> (r->pos & 7)) & 1) << k;
+		r->pos++;
+	}
+	return v;
+}
+
+/* Decode one form-T step; returns the PK1 opcode (1=SET, 2=EXP,
+ * 3=EXPZ) and the step's dictionary pair, or -1 on a bad tag. */
+static int t_step(bitrd_t *r, uint16_t setm, uint16_t expm,
+                  uint32_t *pair)
+{
+	int op = (int)bitrd_get(r, 2);
+	if (op == 0) {
+		unsigned pv = bitrd_get(r, pop16(setm));
+		*pair = ((uint32_t)setm << 16) | unpack_values(setm, pv);
+		return 1;
+	}
+	if (op == 1) {
+		unsigned pv = bitrd_get(r, pop16(expm));
+		*pair = ((uint32_t)expm << 16) | unpack_values(expm, pv);
+		return 2;
+	}
+	if (op == 2) {
+		*pair = (uint32_t)expm << 16;
+		return 3;
+	}
+	return -1;
+}
+
+static uint16_t img_expand_t(const uint8_t *rec)
+{
+	uint16_t setm = (uint16_t)(rec[1] | ((uint16_t)rec[2] << 8));
+	uint16_t expm = (uint16_t)(rec[3] | ((uint16_t)rec[4] << 8));
+	uint16_t nsteps = (uint16_t)(rec[5] | ((uint16_t)rec[6] << 8));
+	const uint8_t *base = rec + 7;
+	const uint8_t *label = base + strlen((const char *)base) + 1;
+	const uint8_t *bits = label + strlen((const char *)label) + 1;
+
+	/* Pass 1: collect the pairs with counts and first refs. */
+	unsigned np = 0;
+	{
+		bitrd_t r = { bits, 0 };
+		for (unsigned s = 0; s < nsteps; s++) {
+			uint32_t pair;
+			if (t_step(&r, setm, expm, &pair) < 0) return 0;
+			unsigned i = 0;
+			while (i < np && t_pair[i] != pair) i++;
+			if (i == np) {
+				if (np >= 56) return 0;
+				t_pair[np] = pair;
+				t_cnt[np] = 1;
+				t_first[np] = (uint16_t)s;
+				np++;
+			} else {
+				t_cnt[i]++;
+			}
+		}
+	}
+	/* Dictionary order: use count desc, first reference asc —
+	 * the packer's order_pairs(), via selection. */
+	{
+		uint8_t used[56] = { 0 };
+		for (unsigned k = 0; k < np; k++) {
+			unsigned best = np; /* none chosen yet */
+			for (unsigned i = 0; i < np; i++) {
+				if (used[i]) continue;
+				if (best == np || t_cnt[i] > t_cnt[best] ||
+				    (t_cnt[i] == t_cnt[best] &&
+				     t_first[i] < t_first[best]))
+					best = i;
+			}
+			used[best] = 1;
+			t_sorted[k] = t_pair[best];
+		}
+	}
+
+	/* Layout: header, pairs, strings, then the stream. */
+	unsigned strbytes = (unsigned)(bits - base); /* base+label+NULs */
+	unsigned hdr = 7 + 4 * np + strbytes;
+	if (hdr >= IMG_MAX) return 0; /* the per-step check below
+	                               * guards the stream's room */
+	img_buf[2] = (uint8_t)np;
+	memset(img_buf + 3, 0, 4); /* form T has no COUNT pins: qpack 0 */
+	for (unsigned i = 0; i < np; i++) {
+		uint8_t *w = img_buf + 7 + 4 * i;
+		w[0] = (uint8_t)(t_sorted[i] & 0xFF);
+		w[1] = (uint8_t)((t_sorted[i] >> 8) & 0xFF);
+		w[2] = (uint8_t)((t_sorted[i] >> 16) & 0xFF);
+		w[3] = (uint8_t)((t_sorted[i] >> 24) & 0xFF);
+	}
+	memcpy(img_buf + 7 + 4 * np, base, strbytes);
+
+	/* Pass 2: emit the PK1 stream against the sorted dictionary. */
+	{
+		bitrd_t r = { bits, 0 };
+		uint8_t *w = img_buf + hdr;
+		uint8_t *wend = img_buf + IMG_MAX;
+		for (unsigned s = 0; s < nsteps; s++) {
+			uint32_t pair;
+			int op = t_step(&r, setm, expm, &pair);
+			if (op < 0) return 0;
+			unsigned idx = 0;
+			while (idx < np && t_sorted[idx] != pair) idx++;
+			if (idx == np || w + 3 > wend) return 0; /* 2 for the
+			                                  * step, 1 for END */
+			if (idx < 31) {
+				*w++ = (uint8_t)((op << 5) | idx);
+			} else {
+				*w++ = (uint8_t)((op << 5) | 31);
+				*w++ = (uint8_t)(idx - 31);
+			}
+		}
+		*w++ = 0; /* END */
+		{
+			uint16_t total = (uint16_t)(w - img_buf);
+			img_buf[0] = (uint8_t)(total & 0xFF);
+			img_buf[1] = (uint8_t)(total >> 8);
+			return total;
+		}
+	}
+}
+
+static uint16_t img_expand(unsigned idx)
+{
+	const uint8_t *rec = rec_ptr(idx);
+	if (rec[0] == 0x53) return img_expand_s(rec, rec_end(idx));
+	if (rec[0] == 0x50) return img_expand_p(rec, rec_end(idx));
+	if (rec[0] == 0x54) return img_expand_t(rec);
+	return 0;
+}
+
 int main(void)
 {
 	SystemInit();
@@ -241,20 +545,24 @@ int main(void)
 				if (f.len == 3) {
 					/* [entry index][offset u16 LE] -> the
 					 * image bytes from offset, at most one
-					 * payload. Silence for master-resident
-					 * entries and out-of-range offsets. */
+					 * payload. The entry's PK3 record is
+					 * expanded into img_buf on the first
+					 * request for it; chunks are served
+					 * from there. Silence for master-
+					 * resident entries, failed expansions
+					 * and out-of-range offsets. */
 					unsigned idx = f.payload[0];
 					uint16_t off = (uint16_t)(f.payload[1] |
 					               ((uint16_t)f.payload[2] << 8));
-					if (idx < S4_NLIB && S4S_OFF[idx] != 0xFFFF) {
-						const uint8_t *img =
-							S4S_IMAGE + S4S_OFF[idx];
-						uint16_t total = (uint16_t)(img[0] |
-						               ((uint16_t)img[1] << 8));
-						if (off < total) {
-							uint16_t n = (uint16_t)(total - off);
+					if (idx < S4_NLIB && S4S_LEN[idx] != 0) {
+						if ((int)idx != img_idx) {
+							img_total = img_expand(idx);
+							img_idx = img_total ? (int)idx : -1;
+						}
+						if (img_idx == (int)idx && off < img_total) {
+							uint16_t n = (uint16_t)(img_total - off);
 							if (n > BUS_MAX_PAY) n = BUS_MAX_PAY;
-							reply(CMD_FETCH, img + off,
+							reply(CMD_FETCH, img_buf + off,
 							      (uint8_t)n);
 						}
 					}

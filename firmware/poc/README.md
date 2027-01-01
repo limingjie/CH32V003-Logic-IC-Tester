@@ -64,8 +64,10 @@ and a report the master prints over SWIO.
 
   *Residency (Phase 2b):* the whole library no longer fits the
   master's 16 K, so entries live in one of two places. The
-  master keeps a packed 8 B/entry index (masks, Q pins, kind —
-  no pointers) plus the dictionary, streams and strings of the
+  master keeps a packed index with no pointers — a table of
+  the unique (in-mask, out-mask) tuples plus one index byte
+  and one flags byte (kind, power map, tri-state) per entry —
+  and the dictionary, streams and strings of the
   master-resident entries. Which entries are resident is a
   policy in tools/gen_library.py: the bench entries (193,
   00/132, 32) always are, and logic gates join them in a fixed
@@ -75,14 +77,19 @@ and a report the master prints over SWIO.
   04/14/40106 inverter union and the 08 make it: 5 resident
   entries, 116 B of dictionary + 56 B of streams + 62 B of
   strings, and resident entries never touch the fetch path.
-  Every other entry is a self-contained image in the SLAVE's
-  flash
-  (common/library_slave.h: pair table, strings, stream). At
-  identification time a slave-resident candidate is fetched
-  ONCE over CMD_FETCH into RAM and executed locally — step
+  Every other entry is a compact PK3 record in the SLAVE's
+  flash (common/library_slave.h): a form-S record (pairs
+  packed onto their masks), a form-T record (a fixed-mask
+  combinational entry stored as its truth table), or a
+  form-P record (pair references into a shared 255-pair
+  pool), indexed by a one-byte length table. At
+  identification time a slave-resident candidate's record is
+  expanded by the slave into the fetch image on the first
+  CMD_FETCH and served from its RAM — step
   timing never crosses the bus, and a failed fetch just skips
-  the candidate. The sim decodes slave entries from their
-  images, so the fetch path is proven with the rest.
+  the candidate. The sim expands slave records from their
+  bytes exactly as the slave does, so the fetch path is
+  proven with the rest.
 
   *Tri-state matching rule:* a disabled tri-state output
   classifies as INPUT at Stage 3, so the 125/126 entries do not

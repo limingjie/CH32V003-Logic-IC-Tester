@@ -506,7 +506,7 @@ static void ui_splash(void)
 /* Result screen v3 — the whole verdict on ONE screen, never          */
 /* scrolled (the owner's approved prototype):                         */
 /*   name       part name, word-wrapped, at most 2 lines. The few     */
-/*              names that wrap to 3 (nine of the 267 family          */
+/*              names that wrap to 3 (fourteen of the 435 family      */
 /*              combinations, audited) get compact two-line OLED      */
 /*              forms in main.c instead; the console keeps the        */
 /*              full names. With no name (fingerprint only),          */
