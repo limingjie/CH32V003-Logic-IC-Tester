@@ -1,9 +1,10 @@
 /*
  * oled.h — OLED build variant for the POC master (Phase 3).
  *
- * Compiled ONLY when OLED_BUILD is defined (see Makefile.oled /
- * main_oled.c); the default bench build is untouched and keeps
- * the SWIO console. This variant follows FIRMWARE-PLAN Rev 8 §4:
+ * Compiled ONLY when OLED_BUILD is defined (the master
+ * Makefile defines it for the default build; `make DEBUG=1`
+ * builds the same main.c without it and keeps the SWIO
+ * console). This variant follows FIRMWARE-PLAN Rev 8 §4:
  * SSD1306 128x64 on U1's hardware I2C (PC1 = SDA, PC2 = SCL),
  * 100 kHz (CTLR2 FREQ = 48, CKCFGR CCR = 240 at 48 MHz APB1),
  * page-mode rendering (one 128-byte page buffer — a framebuffer
@@ -17,15 +18,19 @@
  * ~4.5 KB of debug strings are never linked; snprintf stays
  * (name composition writes to RAM buffers). The screens are
  * the plan's: a boot splash, a progress screen fed by
- * ui_note() calls at the stage boundaries, a fault screen
- * (ui_fault), and the RESULT screen (ui_result) that ends a
- * scan. Text is upper-case folded (font: ASCII 0x20..0x5F).
+ * ui_note() calls at the stage boundaries with a progress
+ * bar on its bottom row, a fault screen (ui_fault), and the
+ * RESULT screen (ui_result) that ends a scan. Text is
+ * upper-case folded (font: ASCII 0x20..0x5F).
  *
  * Owner's density rule: pack each screen, but a test RESULT
  * fits entirely on ONE screen — no scrolling. ui_result()
- * guarantees it: the name wraps to at most 3 lines, then family,
- * power map and the IN/OUT pin lists; a pin list that would
- * overflow its lines degrades to a count, never a scroll.
+ * guarantees it: the name wraps to at most 3 lines, then a
+ * combined family/map info line (dropped if the name needed
+ * all 3 lines), a per-contact pin map drawn like the
+ * physical chip, and an IN/OUT count line — 7 rows worst
+ * case. The layout is pure text: tools/mock_result.c runs
+ * it on the host (UI_HOST_TEST) and prints mock-ups.
  *
  * Failure behaviour: a missing or dead OLED must never break
  * the tester — every I2C wait is bounded, errors latch
@@ -47,9 +52,13 @@
 
 /* ch32fun's snprintf (weak; stays in this variant — only the
  * console printf is replaced). Declared here because this
- * header is included before main.c's own prototype. */
+ * header is included before main.c's own prototype. Under
+ * UI_HOST_TEST the host's <stdio.h> already declares it, with
+ * an incompatible prototype, so the declaration is skipped. */
+#ifndef UI_HOST_TEST
 int snprintf(char *buffer, unsigned int buffer_len,
              const char *format, ...);
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Font: 5x7, column bytes (bit 0 = top pixel), ASCII 0x20..0x5F.     */
@@ -123,11 +132,15 @@ static const uint8_t UI_FONT[64][5] = {
 
 /* ------------------------------------------------------------------ */
 /* SSD1306 over hardware I2C1 (PC1/PC2), polled, bounded waits.       */
+/* The whole driver is compiled out under UI_HOST_TEST (the host      */
+/* mock-ups in tools/mock_result.c): the screen-layout code below     */
+/* is pure text and runs unchanged on the host.                       */
 
 #define OLED_ADDR 0x3C
 
 static int oled_dead;
 
+#ifndef UI_HOST_TEST
 static int i2c_wait(uint16_t mask)
 {
 	for (int i = 0; i < 20000; i++)
@@ -193,6 +206,7 @@ static void oled_init(void)
 	};
 	oled_cmds(init_seq, (int)sizeof(init_seq));
 }
+#endif /* UI_HOST_TEST */
 
 /* ------------------------------------------------------------------ */
 /* Text screens: 8 lines x 21 chars, page-mode flush.                 */
@@ -201,28 +215,53 @@ static void oled_init(void)
 #define UI_COLS 21
 
 static char ui_lines[UI_ROWS][UI_COLS + 1];
+
+#ifdef UI_HOST_TEST
+/* Host mock-ups: "drawing" prints the 8 text lines to stdout
+ * so the layout can be eyeballed and diffed without hardware
+ * (tools/mock_result.c). Page updates are no-ops. */
+static void ui_draw(void)
+{
+	for (int r = 0; r < UI_ROWS; r++) {
+		putchar('|');
+		fwrite(ui_lines[r], 1, UI_COLS, stdout);
+		fputs("|\n", stdout);
+	}
+}
+
+static void ui_draw_page(int page)
+{
+	(void)page;
+}
+#else
 static uint8_t ui_page[128];
+
+static void ui_draw_page(int page)
+{
+	if (oled_dead) return;
+	int x = 0;
+	for (int c = 0; c < UI_COLS; c++) {
+		char ch = ui_lines[page][c];
+		if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+		const uint8_t *g = UI_FONT[(ch >= 0x20 && ch <= 0x5F)
+		                           ? ch - 0x20 : '?' - 0x20];
+		for (int k = 0; k < 5; k++) ui_page[x++] = g[k];
+		ui_page[x++] = 0;
+	}
+	while (x < 128) ui_page[x++] = 0;
+	uint8_t setpage[3] = { (uint8_t)(0xB0 + page), 0x00, 0x10 };
+	oled_cmds(setpage, 3);
+	oled_tx(0x40, ui_page, 128);
+}
 
 static void ui_draw(void)
 {
-	if (oled_dead) return;
 	for (int page = 0; page < UI_ROWS; page++) {
-		int x = 0;
-		for (int c = 0; c < UI_COLS; c++) {
-			char ch = ui_lines[page][c];
-			if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
-			const uint8_t *g = UI_FONT[(ch >= 0x20 && ch <= 0x5F)
-			                           ? ch - 0x20 : '?' - 0x20];
-			for (int k = 0; k < 5; k++) ui_page[x++] = g[k];
-			ui_page[x++] = 0;
-		}
-		while (x < 128) ui_page[x++] = 0;
-		uint8_t setpage[3] = { (uint8_t)(0xB0 + page), 0x00, 0x10 };
-		oled_cmds(setpage, 3);
-		oled_tx(0x40, ui_page, 128);
+		ui_draw_page(page);
 		if (oled_dead) return;
 	}
 }
+#endif /* UI_HOST_TEST */
 
 static void ui_set_line(int row, const char *text)
 {
@@ -239,14 +278,16 @@ static void ui_clear(void)
 
 /* ------------------------------------------------------------------ */
 /* Progress screen: stage notes appended by ui_note() at the stage    */
-/* boundaries in main.c. Redrawn per note (a scan has ~8 notes, so    */
-/* I2C traffic stays trivial next to the bus protocol's 500 ms        */
-/* watchdog). After a result/fault screen, notes stop redrawing       */
-/* until the next scan starts.                                        */
+/* boundaries in main.c, in rows 1..6. Row 7 is the progress bar      */
+/* (below). Redrawn per note (a scan has ~5 notes, so I2C traffic     */
+/* stays trivial next to the bus protocol's 500 ms watchdog). After   */
+/* a result/fault screen, notes stop redrawing until the next scan    */
+/* starts.                                                            */
 
 static int ui_result_shown;
 static int ui_notes;
 static int ui_wrap_name(const char *name, int first_row);
+static void ui_bar_set(int done, int total);
 
 static void ui_scan_start(void)
 {
@@ -254,20 +295,54 @@ static void ui_scan_start(void)
 	ui_notes = 0;
 	ui_clear();
 	ui_set_line(0, "LOGIC IC TESTER");
+	ui_bar_set(0, 1);
 }
 
 static void ui_note(const char *text)
 {
 	if (ui_result_shown) return;
-	if (ui_notes >= UI_ROWS - 1) {
-		for (int r = 1; r < UI_ROWS - 1; r++)
+	if (ui_notes >= UI_ROWS - 2) {
+		for (int r = 1; r < UI_ROWS - 2; r++)
 			memcpy(ui_lines[r], ui_lines[r + 1], UI_COLS + 1);
-		ui_set_line(UI_ROWS - 1, "");
+		ui_set_line(UI_ROWS - 2, "");
 	} else {
 		ui_notes++;
 	}
 	ui_set_line(ui_notes, text);
 	ui_draw();
+}
+
+/* ------------------------------------------------------------------ */
+/* Progress bar: the bottom row of the progress screen,               */
+/* "[#####-----]" — 19 cells between the brackets, exactly one line.   */
+/* Stage 0 is the long, frozen-looking stage, so the bar advances     */
+/* once per return contact there and once per later stage boundary    */
+/* (main.c counts 20 units over a whole scan). ui_progress()          */
+/* rewrites only the bar's page, keeping each update to one 128-byte  */
+/* I2C transfer.                                                      */
+
+#define UI_BAR_ROW (UI_ROWS - 1)
+
+static void ui_bar_set(int done, int total)
+{
+	char line[UI_COLS + 1];
+	int cells = UI_COLS - 2;
+	int filled = total > 0 ? (done * cells) / total : 0;
+	if (filled > cells) filled = cells;
+	if (filled < 0) filled = 0;
+	line[0] = '[';
+	for (int i = 0; i < cells; i++)
+		line[1 + i] = i < filled ? '#' : '-';
+	line[UI_COLS - 1] = ']';
+	line[UI_COLS] = 0;
+	ui_set_line(UI_BAR_ROW, line);
+}
+
+static void ui_progress(int done, int total)
+{
+	if (ui_result_shown) return;
+	ui_bar_set(done, total);
+	ui_draw_page(UI_BAR_ROW);
 }
 
 static void ui_fault(const char *msg)
@@ -293,15 +368,26 @@ static void ui_splash(void)
 
 /* ------------------------------------------------------------------ */
 /* Result screen — the whole verdict on ONE screen, never scrolled:   */
-/*   lines 0..2  part name, word-wrapped (or NO MATCH)                */
-/*   line 3      family                                               */
-/*   line 4      power map: name + VCC/GND DUT pins                   */
-/*   lines 5..6  IN pin list (wraps; degrades to a count)             */
-/*   line 7      OUT pin list (same rule)                             */
+/*   name lines    part name, word-wrapped, at most 3 lines           */
+/*   info line     "FAM:<family> <map>" — shown only when the name    */
+/*                 took at most 2 lines; a 3-line name drops it       */
+/*   map rows      the socket drawn like the physical chip, pin-1     */
+/*                 end at the left: top row = contacts 16..9,         */
+/*                 bottom row = contacts 1..8, then the shared        */
+/*                 column numbers 1..8. Letters are per contact:      */
+/*                 V = VCC, G = GND, I = input, O = output,           */
+/*                 X = NC, - = outside the part's span.               */
+/*   summary line  "IN:<n> OUT:<n>"                                   */
+/* Worst case is 3 + 0 + 3 + 1 = 7 of the 8 rows. With no power       */
+/* (letters == NULL) the map rows carry the no-power advisory         */
+/* lines instead — there is no classification to draw.                */
 
 static int ui_wrap_name(const char *name, int first_row)
 {
-	/* Greedy word wrap into at most 3 lines of UI_COLS. */
+	/* Greedy word wrap into at most 3 lines of UI_COLS; a
+	 * '\n' in the name forces a line break (the two-line
+	 * OLED short names use it). Returns the row after the
+	 * last line written. */
 	int row = first_row;
 	const char *p = name;
 	while (*p && row < first_row + 3) {
@@ -309,12 +395,12 @@ static int ui_wrap_name(const char *name, int first_row)
 		if (!*p) break;
 		char line[UI_COLS + 1];
 		int n = 0;
-		while (*p && n < UI_COLS) {
+		while (*p && *p != '\n') {
 			while (*p == ' ') p++;
-			if (!*p) break;
+			if (!*p || *p == '\n') break;
 			const char *w = p;
 			int wl = 0;
-			while (w[wl] && w[wl] != ' ') wl++;
+			while (w[wl] && w[wl] != ' ' && w[wl] != '\n') wl++;
 			if (n > 0 && n + 1 + wl > UI_COLS) break;
 			if (n > 0) line[n++] = ' ';
 			if (wl > UI_COLS - n) wl = UI_COLS - n; /* lone long word: cut */
@@ -322,81 +408,19 @@ static int ui_wrap_name(const char *name, int first_row)
 			n += wl;
 			p = w + wl;
 		}
+		if (*p == '\n') p++;
 		line[n] = 0;
 		ui_set_line(row++, line);
 	}
 	return row;
 }
 
-static int ui_pin_list(int row, const char *tag, uint16_t mask,
-                       int span, int max_rows)
-{
-	/* Build "IN: 1,4,5,..." and wrap it over at most max_rows
-	 * lines (continuation lines indent to the list start). If
-	 * even that cannot hold it, fall back to the count form on
-	 * one line — the result screen never scrolls. Returns the
-	 * number of rows used. */
-	char full[64];
-	int n = snprintf(full, sizeof(full), "%s:", tag);
-	int cnt = 0;
-	for (int pin = 1; pin <= span; pin++) {
-		if (!(mask & (uint16_t)(1u << (pin - 1)))) continue;
-		cnt++;
-		n += snprintf(full + n, sizeof(full) - (unsigned)n,
-		              "%s%d", cnt > 1 ? "," : "", pin);
-	}
-	if (cnt == 0) {
-		snprintf(full, sizeof(full), "%s: NONE", tag);
-		n = (int)strlen(full);
-	}
-	if (n <= UI_COLS) {
-		ui_set_line(row, full);
-		return 1;
-	}
-	/* Would the wrapped form fit in max_rows? */
-	int indent = 0;
-	while (full[indent] && full[indent] != ':') indent++;
-	indent += 1; /* align under the first pin number */
-	int rows = 1, col = 0;
-	for (int i = 0; i < n; i++) {
-		if (col >= UI_COLS) { rows++; col = indent; }
-		col++;
-		if (full[i] == ',' && col > UI_COLS - 3 && i + 1 < n) {
-			rows++; col = indent;
-			i++; /* comma starts the continuation */
-		}
-	}
-	if (rows > max_rows) {
-		char line[UI_COLS + 1];
-		snprintf(line, sizeof(line), "%s: X%d PINS", tag, cnt);
-		ui_set_line(row, line);
-		return 1;
-	}
-	/* Emit the wrapped lines. */
-	int i = 0, r = row;
-	while (i < n) {
-		char line[UI_COLS + 1];
-		int m = 0;
-		if (r > row)
-			while (m < indent) line[m++] = ' ';
-		int start = i;
-		while (i < n && m < UI_COLS) {
-			if (full[i] == ',' && m > UI_COLS - 3 && i > start) break;
-			line[m++] = full[i++];
-		}
-		if (i < n && full[i] == ',') i++; /* comma leads continuation */
-		line[m] = 0;
-		ui_set_line(r++, line);
-	}
-	return r - row;
-}
-
-static void ui_result(const char *name, const char *fam,
-                      const char *map_name, int vcc_pin, int gnd_pin,
-                      int span, uint16_t in_mask, uint16_t out_mask)
+static void ui_result(const char *name, const char *fam_short,
+                      const char *map_short, const char *letters,
+                      int n_in, int n_out)
 {
 	ui_clear();
-	int row = 0;
+	int row;
 	if (name) {
 		row = ui_wrap_name(name, 0);
 	} else {
@@ -404,26 +428,39 @@ static void ui_result(const char *name, const char *fam,
 		ui_set_line(1, "FINGERPRINT STANDS");
 		row = 2;
 	}
-	char line[UI_COLS + 1];
-	snprintf(line, sizeof(line), "FAM: %s", fam);
-	ui_set_line(row++, line);
-	if (vcc_pin > 0) {
-		snprintf(line, sizeof(line), "MAP: %s", map_name);
+	if (row <= 2) {
+		char line[UI_COLS + 1];
+		snprintf(line, sizeof(line), "FAM:%s %s", fam_short, map_short);
 		ui_set_line(row++, line);
-		/* The map stores CONTACT numbers; the screen speaks
-		 * DUT pins (right column: pin = contact - (16 - span)). */
-		int vp = vcc_pin <= 8 ? vcc_pin : vcc_pin - (16 - span);
-		int gp = gnd_pin <= 8 ? gnd_pin : gnd_pin - (16 - span);
-		snprintf(line, sizeof(line), "VCC PIN %d  GND PIN %d", vp, gp);
-		ui_set_line(row++, line);
-		/* Remaining rows: IN gets all but one, OUT the last. */
-		int left = UI_ROWS - row;
-		row += ui_pin_list(row, "IN", in_mask, span, left - 1);
-		ui_pin_list(row, "OUT", out_mask, span, UI_ROWS - row);
 	} else {
+		row = 3; /* a 3-line name: the info line gives way */
+	}
+	if (letters) {
+		char line[UI_COLS + 1];
+		int m = 0;
+		for (int i = 0; i < 8; i++) { /* top row: contacts 16..9 */
+			if (m) line[m++] = ' ';
+			line[m++] = letters[16 - i];
+		}
+		line[m] = 0;
+		ui_set_line(row++, line);
+		m = 0;
+		for (int i = 0; i < 8; i++) { /* bottom row: contacts 1..8 */
+			if (m) line[m++] = ' ';
+			line[m++] = letters[1 + i];
+		}
+		line[m] = 0;
+		ui_set_line(row++, line);
+		ui_set_line(row++, "1 2 3 4 5 6 7 8");
+		snprintf(line, sizeof(line), "IN:%d OUT:%d", n_in, n_out);
+		ui_set_line(row, line);
+	} else {
+		/* No power was applied: no classification exists,
+		 * so the map rows carry the advisory lines. */
 		ui_set_line(row++, "MAP: NONE - NO POWER");
 		ui_set_line(row++, "STAGE 0: UNKNOWN MAP");
-		ui_set_line(row, "CHECK SEATING / TYPE");
+		ui_set_line(row++, "CHECK SEATING / TYPE");
+		ui_set_line(row, "IN:- OUT:-");
 	}
 	ui_result_shown = 1;
 	ui_draw();

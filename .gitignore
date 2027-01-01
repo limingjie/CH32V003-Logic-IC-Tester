@@ -1,1 +1,23 @@
+# Build artifacts (ch32fun / GCC)
+*.bin
+*.hex
+*.elf
+*.o
+*.lst
+*.map
+*.d
+
+# Python tooling
 __pycache__/
+*.pyc
+
+# VS Code
+.vscode/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes

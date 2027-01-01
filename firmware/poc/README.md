@@ -96,12 +96,11 @@ and a report the master prints over SWIO.
 
 **Is:** Stages 0–4 of the funnel on a breadboard, with the
 plan's power-sequencing and fault rules implemented in POC form.
-An OLED build variant of the master exists (Phase 3, below);
-the default bench build remains the SWIO console one.
+The master's default build is the OLED product build (Phase 3,
+below); the SWIO console build is the same source with
+`DEBUG=1`.
 
-**Is not:** the tester. No OLED is fitted on the bench rig
-(the variant above exists but is untested on hardware), the
-Stage-4 library is still smaller than the plan's full library
+**Is not:** the tester. The Stage-4 library is still smaller than the plan's full library
 (it grows batch by batch; most parts still end at a
 fingerprint), and only **3 of the 9**
 power MOSFETs are fitted — maps needing VCC/GND anywhere else
@@ -226,8 +225,9 @@ Needs a RISC-V GCC toolchain (`riscv64-unknown-elf-gcc` or
 `riscv-none-elf-gcc`) — the same one the other ch32fun projects use.
 
 ```
-cd master && make build    # -> main.bin
-cd ../slave && make build  # -> slave.bin
+cd master && make build            # -> main_oled.bin (OLED build, the default)
+cd master && make DEBUG=1 build    # -> main.bin (SWIO console build)
+cd ../slave && make build          # -> slave.bin
 ```
 
 Both firmwares build against the vendored minimized ch32fun at
@@ -235,21 +235,31 @@ Both firmwares build against the vendored minimized ch32fun at
 CH32V003-Segment-LCD repo, plan Rev 8), clocked at the full
 48 MHz via each directory's `funconfig.h`.
 
-**OLED variant of the master (Phase 3):**
-`cd master && make -f Makefile.oled build` → `main_oled.bin`.
-Same firmware with `OLED_BUILD` on: no console printf at all
+**OLED build of the master (Phase 3):** the default `make`
+above, same `main.c` compiled with `OLED_BUILD` defined by the
+Makefile (there is no separate OLED source file). No console
+printf at all in this build
 (the calls are macro-discarded, so the debug strings are never
 linked), and the plan's screens on an SSD1306/SSD1315 128×64
 module wired to U1 PC1 (SDA) / PC2 (SCL) — the plan's pins,
-unused by the POC rig, so there is no conflict; the module is
-simply not fitted on the bench rig today. Screens: boot
-splash, stage-progress notes, fault screen, and a result
-screen that always fits one 128×64 screen (name wrapped ≤ 3
-lines, family, power map, VCC/GND DUT pins, IN/OUT pin lists
-that wrap or degrade to counts — never scroll). Driver and UI
-live in `master/oled.h`; it compiles warning-free in the
-sandbox check but is **not hardware-tested** — first bench
-check: splash appears, then a scan's result screen.
+unused by the POC rig, so there is no conflict. The build is
+**bench-proven** (2027-01-01: works as well as the debug
+console). Screens: boot splash, a stage-progress screen with
+a progress bar on the bottom row (it advances once per return
+contact through the Stage 0 census and once per later stage
+boundary — Stage 0 no longer looks frozen), a fault screen,
+and a result screen that always fits one 128×64 screen: the
+part name (wrapped, ≤ 3 lines; the hex-inverter union gets a
+compact two-line form — `HEX INVERTER` over
+`04/14/40106/4069/4584`), a combined family/map info line
+(dropped when a name needs all 3 lines), a pin map drawn like
+the physical chip (top row contacts 16..9, bottom row 1..8,
+shared column numbers; V = VCC, G = GND, I = input, O =
+output, X = NC, - = outside the span), and an IN/OUT count
+line. Driver and UI live in `master/oled.h`; the layout is
+pure text and can be exercised on the host with
+`tools/mock_result.c` (compile it with any C compiler and run
+it — it prints the result screens as text).
 
 ## Flash — one chip at a time
 
@@ -258,7 +268,8 @@ target chip's PD1 only, never both PD1s at once** (the two chips
 are identical and SWIO has no per-chip addressing — both would
 answer at once). The alternative is to hold the other chip in
 reset (its PD7 tied to GND) while flashing. A chip's identity is
-simply which firmware image is in it (`main.bin` → the chip wired
+simply which firmware image is in it (`main.bin` or
+`main_oled.bin` → the chip wired
 to contacts 1–8, `slave.bin` → the chip wired to contacts 16–9),
 and the two chips talk over the PC6 bus wire.
 

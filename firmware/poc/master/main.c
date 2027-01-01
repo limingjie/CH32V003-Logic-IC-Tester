@@ -236,6 +236,12 @@ static void run_scan_matrix(void)
 		printf("  return contact %2d : GND clamps %2d, VCC clamps %2d%s\r\n",
 		       R, gnd_cnt[R], vcc_cnt[R],
 		       chan_index_of_contact(R) >= 0 ? "" : " (via slave)");
+#ifdef OLED_BUILD
+		/* Stage 0 is the long stage: one progress-bar unit
+		 * per return contact, plus one per later stage
+		 * boundary — 20 units over the whole scan. */
+		ui_progress(R, 20);
+#endif
 	}
 	all_contacts_hiz();
 }
@@ -1361,6 +1367,7 @@ static void stage4_identify(const powermap_t *m, int span,
 	printf("[SCAN] Stage 4: functional identification\r\n");
 #ifdef OLED_BUILD
 	ui_note("STAGE 4: FUNCTIONAL ID");
+	ui_progress(20, 20);
 #endif
 #ifdef OLED_BUILD
 	ui_name[0] = 0;
@@ -1409,7 +1416,25 @@ static void stage4_identify(const powermap_t *m, int span,
 			char name[128];
 			s4_compose_name(e, name, sizeof(name));
 #ifdef OLED_BUILD
-			snprintf(ui_name, sizeof(ui_name), "%s", name);
+			if (e->kind == EK_INV) {
+				/* The console's full union name is 66
+				 * chars — it cannot fit the result
+				 * screen's name field. The OLED gets
+				 * the compact two-line form instead;
+				 * the console string above (and its
+				 * sim mirror) is untouched. */
+				if (fam_class == FAM_LS)
+					snprintf(ui_name, sizeof(ui_name),
+					         "HEX INVERTER\n74LS04 / 74LS14");
+				else if (fam_class == FAM_CMOS)
+					snprintf(ui_name, sizeof(ui_name),
+					         "HEX INVERTER\n04/14/40106/4069/4584");
+				else
+					snprintf(ui_name, sizeof(ui_name),
+					         "HEX INVERTER\n(FAMILY INDET.)");
+			} else {
+				snprintf(ui_name, sizeof(ui_name), "%s", name);
+			}
 #endif
 			if (e->kind == EK_COUNTER && s4_modulus)
 				printf("  Identified: %s (COUNT modulus %d confirmed).\r\n",
@@ -1427,6 +1452,42 @@ static void stage4_identify(const powermap_t *m, int span,
 	else if (!identified)
 		printf("[SCAN] Stage 4: no match - fingerprint stands.\r\n");
 }
+
+#ifdef OLED_BUILD
+/* Per-contact letters for the OLED result screen's pin map, in
+ * socket-contact order (index 1..16): V/G from the applied map,
+ * I/O from the Stage-3 classes (recorded per DUT pin, converted
+ * here), X for a contact Stage 3 called NC, '-' for a contact
+ * outside the part's span. */
+static void ui_letters(const powermap_t *m, int span,
+                       const uint8_t *pin_class, char letters[17])
+{
+	for (int c = 1; c <= 16; c++) {
+		if (!in_span(c, span)) { letters[c] = '-'; continue; }
+		if (c == m->vcc)       { letters[c] = 'V'; continue; }
+		if (c == m->gnd)       { letters[c] = 'G'; continue; }
+		int pin = contact_to_pin(c, span);
+		letters[c] = pin_class[pin] == PINCLS_INPUT  ? 'I' :
+		             pin_class[pin] == PINCLS_OUTPUT ? 'O' : 'X';
+	}
+}
+
+/* Short map label for the result screen's info line. Only the
+ * Standard maps can be powered by the fitted gates, so only
+ * they reach the powered result screen; the odd maps get their
+ * compact family names anyway. */
+static const char *ui_map_short(const powermap_t *m, char *buf,
+                                unsigned n)
+{
+	if (!strncmp(m->name, "Standard", 8)) {
+		snprintf(buf, n, "STD DIP-%d", m->span);
+		return buf;
+	}
+	if (strstr(m->name, "73")) return "74X73/77";
+	if (strstr(m->name, "90")) return "74X90/92/93";
+	return "74X76";
+}
+#endif
 
 static void run_powered_stages(const powermap_t *m, int span)
 {
@@ -1448,6 +1509,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 	printf("[SCAN] Stage 2: applying power (GND first, then VCC)\r\n");
 #ifdef OLED_BUILD
 	ui_note("STAGE 2: POWER ON");
+	ui_progress(18, 20);
 #endif
 	fam_class = FAM_NONE; /* per-scan state for Stages 3/4 */
 	if (!power_on(m)) return; /* the abort path already removed power */
@@ -1458,6 +1520,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 		printf("[SCAN] Stage 3: pin classification (fight probe)\r\n");
 #ifdef OLED_BUILD
 		ui_note("STAGE 3: PIN CLASS");
+		ui_progress(19, 20);
 #endif
 		stage3_classify(m, span, &n_in, &n_out, pin_class);
 		/* No loaded-drive measurement here: it was removed.
@@ -1492,18 +1555,16 @@ static void run_powered_stages(const powermap_t *m, int span)
 					       n_in, n_out, m->name);
 #ifdef OLED_BUILD
 					{
-						uint16_t uin = 0, uout = 0;
-						for (int pin = 1; pin <= span; pin++) {
-							if (pin_class[pin] == PINCLS_INPUT)
-								uin |= PB(pin);
-							else if (pin_class[pin] == PINCLS_OUTPUT)
-								uout |= PB(pin);
-						}
+						char letters[17];
+						char map_short[16];
+						ui_letters(m, span, pin_class, letters);
 						ui_result(ui_name[0] ? ui_name : NULL,
-						          fam_class == FAM_LS ? "TTL-TYPE (PROB. LS)" :
+						          fam_class == FAM_LS ? "LS" :
 						          fam_class == FAM_CMOS ? "CMOS" :
 						          fam_class == FAM_MIXED ? "MIXED" : "INDET",
-						          m->name, m->vcc, m->gnd, span, uin, uout);
+						          ui_map_short(m, map_short,
+						                       sizeof(map_short)),
+						          letters, n_in, n_out);
 					}
 #endif
 					power_off();
@@ -1610,6 +1671,7 @@ static void analyze_and_report(void)
 	printf("[SCAN] Stage 1: power map match\r\n");
 #ifdef OLED_BUILD
 	ui_note("STAGE 1: MAP MATCH");
+	ui_progress(17, 20);
 #endif
 	if (gnd_node)
 		printf("  %s detected on PIN %d\r\n", "GND", contact_to_pin(gnd_node, span));
@@ -1667,7 +1729,7 @@ static void analyze_and_report(void)
 		}
 		printf("[SCAN] Result: NO MATCH (no power applied).\r\n");
 #ifdef OLED_BUILD
-		ui_result(NULL, "INDET", "NONE", 0, 0, span, 0, 0);
+		ui_result(NULL, "INDET", "NONE", NULL, 0, 0);
 #endif
 	}
 }
