@@ -6,9 +6,11 @@
  * a power-map match against the built-in table), and — since the
  * powered POC extension — Stages 2 + 3 on the three fitted MOSFET
  * channels (VCC contact 16 on the slave, GND contacts 7/8 here):
- * the §7 fight-probe classification, an output-drive signature
- * (loaded fight on the outputs), then the §7 family-signature
- * release test on the pins classified INPUT (so outputs cannot
+ * the §7 fight-probe classification, a loaded fight on the
+ * outputs (raw voltages only: the ADC sits on the MCU side of
+ * the 330 ohm, so the reading is never classified — see
+ * stage3_drive), then the §7 family-signature release test on
+ * the pins classified INPUT (so outputs cannot
  * vote on the family), powered only after a match the fitted
  * gates can serve. Stage 4 (functional identification against a
  * small data-driven library: the 74191/192/193 counter cluster
@@ -475,13 +477,13 @@ static int release_test_mv(int contact)
 /* Stage-3 by-products consumed by the family verdict and by
  * Stage 4's name composition. out_high[pin] records which rail a
  * classified OUTPUT was holding (1 = HIGH, 0 = LOW) so the loaded
- * fight knows which way to push. drive_class is the output-drive
- * signature verdict; fam_class is the release-test family. Both
- * are reset at the top of run_powered_stages(). */
-#define DRV_INDET  0
-#define DRV_STRONG 1 /* HC-class drive signature */
-#define DRV_WEAK   2 /* CD4000-class drive signature */
-static int drive_class;
+ * fight knows which way to push. There is deliberately no
+ * output-drive classification: while a channel DRIVES against a
+ * DUT output, the channel's ADC reads the MCU side of the 330 ohm,
+ * not the DUT pin (see stage3_drive), so the loaded voltages are
+ * recorded raw and never turned into a family verdict. fam_class
+ * is the release-test family, reset at the top of
+ * run_powered_stages(). */
 static uint8_t out_high[17];
 
 #define FAM_NONE  0
@@ -584,15 +586,12 @@ static void stage2_family(const powermap_t *m, int span,
 		printf("  Family: per-pin input currents consistent with 74LS (inputs source ~0.36 mA class).\r\n");
 	} else if (cmos && !ls) {
 		fam_class = FAM_CMOS;
-		/* The release test alone cannot split HC from CD4000;
-		 * the Stage-3 output-drive signature (typicals-based,
-		 * a signature and never proof) makes the split. */
-		if (drive_class == DRV_STRONG)
-			printf("  Family: 74HC-class - CMOS inputs (release test) with a strong output-drive signature.\r\n");
-		else if (drive_class == DRV_WEAK)
-			printf("  Family: CD4000-class - CMOS inputs (release test) with a weak output-drive signature.\r\n");
-		else
-			printf("  Family: per-pin input currents consistent with CMOS - 74HC / CD4000 (inputs leak <= 1 uA class; the release test does not split HC from CD4000).\r\n");
+		/* The release test cannot split HC from CD4000, and
+		 * neither can the Stage-3 loaded fight: while a
+		 * channel drives, its ADC reads the MCU side of the
+		 * 330 ohm, not the DUT pin (see stage3_drive). The
+		 * CMOS verdict is therefore reported plain. */
+		printf("  Family: per-pin input currents consistent with CMOS - 74HC / CD4000 (inputs leak <= 1 uA class; the release test does not split HC from CD4000).\r\n");
 	} else if (ls && cmos) {
 		fam_class = FAM_MIXED;
 		printf("  Family: indeterminate - mixed input signatures (%d LS-class, %d CMOS-class pins).\r\n", ls, cmos);
@@ -697,28 +696,34 @@ static void stage3_classify(const powermap_t *m, int span,
 }
 
 /*
- * Output-drive signature (Stage 3 addition): a loaded fight on
- * every pin classified OUTPUT. The channel drives the node the
- * OTHER way through its 330 ohm (a HIGH output is driven LOW and
- * vice versa), settles ~200 us, and reads where the node sits;
- * the fight current is bounded by the 330 ohm at <= 15.2 mA —
- * the Phase-0-proven bound — and each drive lasts ~200 us.
+ * Loaded fight on every pin classified OUTPUT (Stage 3 addition):
+ * the channel drives the node the OTHER way through its 330 ohm
+ * (a HIGH output is driven LOW and vice versa), settles ~200 us,
+ * reads the node, and prints the raw loaded voltage. The fight
+ * current is bounded by the 330 ohm at <= 15.2 mA — the
+ * Phase-0-proven bound — and each drive lasts ~200 us.
  *
- * Physics (typicals, NOT datasheet guarantees — this is a
- * signature, never proof): an HC output's impedance is tens of
- * ohms, so against a 330 ohm pull the node stays near the
- * output's own rail (~4.6 V for a HIGH output driven down). A
- * CD4000B output at 5 V is hundreds of ohms, so the same fight
- * drags the node toward mid-rail (~2.6 V). Bands, mirrored for
- * the two holding states:
- *   HIGH output: >= 4.0 V strong, <= 3.2 V weak, else neither
- *   LOW  output: <= 1.0 V strong, >= 1.8 V weak, else neither
- * The chip-level verdict needs the determinate pins to agree;
- * any split, or no determinate pin, is "mixed or indeterminate".
+ * The reading is NOT classified, deliberately (Claude, Stage 4
+ * review). The channel's ADC sits on the MCU side of the 330 ohm.
+ * In the input/pull modes the resistor carries ~uA, so the two
+ * sides of it sit within a millivolt of each other and the ADC
+ * does read the DUT pin — which is why the fight-probe
+ * classification above works. In drive mode ~13 mA flows and
+ * ~4.3 V drops across the resistor, so the two sides are
+ * different nodes and the ADC reads the MCU's OWN output node
+ * (about 0.1–0.3 V when driving LOW, about 4.6–4.9 V when
+ * driving HIGH), nearly independent of what the DUT output is
+ * doing on the far side. An earlier version of this code banded
+ * that reading into "strong (HC-class)" / "weak (CD4000-class)";
+ * in fact both families land in the same band each way, so every
+ * part read "weak". The genuine HC-vs-CD4000 difference on the
+ * MCU side is only ~0.1 V and rests on the GPIO's unspecified
+ * output resistance, so it is not used. The raw values are
+ * printed for the record only.
  */
 static void stage3_drive(int span, const uint8_t *pin_class)
 {
-	int strong = 0, weak = 0, measured = 0;
+	int measured = 0;
 	for (int pin = 1; pin <= span && pwr_active; pin++) {
 		if (pin_class[pin] != PINCLS_OUTPUT) continue;
 		int c = pin_to_contact(pin, span);
@@ -727,25 +732,12 @@ static void stage3_drive(int span, const uint8_t *pin_class)
 		int mv = read_mv(c);
 		set_contact(c, CHMODE_HIZ);
 		if (bus_fault) {
-			power_abort("BUS ERR - slave stopped answering during the drive signature");
+			power_abort("BUS ERR - slave stopped answering during the drive measurement");
 			return;
 		}
 		measured++;
-		int cls;
-		const char *band;
-		if (out_high[pin]) {
-			if (mv >= 4000)      { cls = DRV_STRONG; band = "strong drive (HC-class signature)"; }
-			else if (mv <= 3200) { cls = DRV_WEAK;   band = "weak drive (CD4000-class signature)"; }
-			else                 { cls = DRV_INDET;  band = "indeterminate drive signature"; }
-		} else {
-			if (mv <= 1000)      { cls = DRV_STRONG; band = "strong drive (HC-class signature)"; }
-			else if (mv >= 1800) { cls = DRV_WEAK;   band = "weak drive (CD4000-class signature)"; }
-			else                 { cls = DRV_INDET;  band = "indeterminate drive signature"; }
-		}
-		if (cls == DRV_STRONG) strong++;
-		else if (cls == DRV_WEAK) weak++;
-		printf("  PIN %2d : loaded drive holds node at %d.%02d V -> %s\r\n",
-		       pin, mv / 1000, (mv % 1000) / 10, band);
+		printf("  PIN %2d : loaded drive, MCU-side node reads %d.%02d V (raw, not classified)\r\n",
+		       pin, mv / 1000, (mv % 1000) / 10);
 		if (power_expired()) {
 			printf("  Power time limit (%d s) reached - removing power.\r\n",
 			       PWR_LIMIT_MS / 1000);
@@ -755,17 +747,9 @@ static void stage3_drive(int span, const uint8_t *pin_class)
 	}
 	if (!pwr_active) return;
 	if (!measured) {
-		drive_class = DRV_INDET;
 		printf("  Output drive: not measured - no pins classified OUTPUT.\r\n");
-	} else if (strong && !weak) {
-		drive_class = DRV_STRONG;
-		printf("  Output drive: strong - HC-class outputs.\r\n");
-	} else if (weak && !strong) {
-		drive_class = DRV_WEAK;
-		printf("  Output drive: weak - CD4000-class outputs.\r\n");
 	} else {
-		drive_class = DRV_INDET;
-		printf("  Output drive: mixed or indeterminate.\r\n");
+		printf("  Output drive: not classified - while driving, the ADC reads the MCU side of the 330 ohm, not the DUT pin; raw values only.\r\n");
 	}
 }
 
@@ -824,7 +808,11 @@ static void stage3_drive(int span, const uint8_t *pin_class)
 /*   (2) the count modulus: COUNT up from 0 wraps at 10 (192) or    */
 /*       16 (193); the 191 counts on pin 14 (modulus 16).           */
 /* The winner is confirmed both ways: async-load 5 and read it      */
-/* back, then count a few steps in the reverse direction.           */
+/* back, then count a few steps in the reverse direction. In the    */
+/* 191 entry the direction pin (5) is always changed in its own     */
+/* SET step while CTEN̅ (pin 4) is HIGH, and CTEN̅ is lowered in a   */
+/* separate step after it: the datasheet allows changing D/U̅ only  */
+/* while CE̅ or CLK is HIGH (Claude, Stage 4 review).               */
 /*                                                                     */
 /* Tri-state rule (74HC125/126): at Stage 3 a disabled tri-state     */
 /* output classifies as INPUT, so exact mask equality would reject  */
@@ -835,6 +823,16 @@ static void stage3_drive(int span, const uint8_t *pin_class)
 /* unexplained. The entries' first steps hold the enables inactive  */
 /* and EXPECT_Z every output before anything is enabled, and the    */
 /* engine still never drives an entry-declared output pin.          */
+/*                                                                     */
+/* Accepted residual (Claude, Stage 4 review): that rule is NOT     */
+/* airtight. A released open-collector / open-drain output is       */
+/* indistinguishable from an input to the Stage-3 classifier — it   */
+/* follows pulls exactly as an input does — so such a pin can be    */
+/* classified INPUT, be declared an input by a matching entry, and  */
+/* be driven by the engine; if the part later pulls it down, the    */
+/* two fight through the channel's 330 ohm, which bounds the        */
+/* current to ~15 mA. That bound is why the residual is accepted    */
+/* rather than engineered away.                                     */
 
 #define PB(p) ((uint16_t)(1u << ((p) - 1)))
 
@@ -932,13 +930,21 @@ static const step_t STEPS_191[] = {
 	S_SET(PB(11), 0),
 	S_SET(PB(11), PB(11)),               /* Q = 0 */
 	S_EXP(CTR_Q, 0),
-	S_SET(CTR_IN, PB(11)),               /* pin4=L enable, pin5=L D/U̅ = UP (TI) */
+	/* Direction BEFORE enable, in two separate SET steps (the
+	 * 191 datasheet allows changing D/U̅ only while CE̅ or CLK
+	 * is HIGH; Claude, Stage 4 review): pin 5 first, while
+	 * CTEN̅ (pin 4) is still HIGH... */
+	S_SET(CTR_IN, PB(4)|PB(11)),         /* pin5=L D/U̅ = UP (TI), still disabled */
+	S_SET(CTR_IN, PB(11)),               /* pin4=L: enable, direction unchanged */
 	S_CNT(14, 0, 16, 20),                /* CLK up-count: modulus 16 */
-	S_SET(CTR_IN, CTR_LD5),
+	/* The same discipline on the way to the down-count
+	 * confirmation: disable first, then change direction. */
+	S_SET(CTR_IN, PB(15)|PB(10)|PB(4)|PB(11)), /* pin4=H: disable, data=5, pin5 still L */
+	S_SET(CTR_IN, CTR_LD5),              /* pin5=H D/U̅ = DOWN, while disabled */
 	S_SET(PB(11), 0),
 	S_SET(PB(11), PB(11)),
 	S_EXP(CTR_Q, PB(3)|PB(6)),           /* Q = 5 */
-	S_SET(CTR_IN, PB(15)|PB(10)|PB(5)|PB(11)), /* pin4=L enable, pin5=H D/U̅ = DOWN */
+	S_SET(CTR_IN, PB(15)|PB(10)|PB(5)|PB(11)), /* pin4=L: enable; pin5 already H (DOWN) */
 	S_PULSE(14, 2),                      /* 5 -> 4 -> 3 */
 	S_EXP(CTR_Q, PB(3)|PB(2)),           /* Q = 3 */
 	S_SET(CTR_IN, CTR_REST),
@@ -1264,43 +1270,39 @@ static int s4_pattern_match(const libentry_t *e)
 	return 1;
 }
 
-/* Compose the honest name: family prefix from Stage 3, the twin
- * caveats where static vectors cannot split a pair, and class
- * wording (never a bare 74-number) when the drive signature does
- * not support one. */
+/* Compose the honest name: family from Stage 3, the twin caveats
+ * where static vectors cannot split a pair, and class wording
+ * (never a bare 74-number) when the family evidence does not
+ * support one. The loaded-fight voltages play no part here: they
+ * are not a classification (see stage3_drive), so a CMOS match is
+ * always class-hedged, never a bare 74HC number. */
 static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
 {
-	const char *pfx = NULL; /* "74LS" / "74HC" when fully supported */
-	if (fam_class == FAM_LS) pfx = "74LS";
-	else if (fam_class == FAM_CMOS && drive_class == DRV_STRONG) pfx = "74HC";
-
 	switch (e->kind) {
 	case EK_COUNTER:
-		if (pfx)
-			snprintf(buf, n, "%s%s", pfx, e->base);
+		if (fam_class == FAM_LS)
+			snprintf(buf, n, "74LS%s", e->base);
 		else if (fam_class == FAM_CMOS)
 			snprintf(buf, n, "74HC-class %s (CMOS family; drive signature does not confirm HC — CD4000 has no such part)", e->base);
 		else
 			snprintf(buf, n, "74-series %s (family signature indeterminate)", e->base);
 		break;
 	case EK_INV:
-		/* 04 / 14 / 40106 share this layout and one truth table;
-		 * only the drive signature separates the classes, and
-		 * nothing here separates 04 from 14. */
+		/* 04 / 14 / 40106 share this layout and one truth table,
+		 * and nothing available to this build separates them:
+		 * the release test sees only "CMOS", and the loaded
+		 * fight cannot classify drive (see stage3_drive). The
+		 * full union is listed. */
 		if (fam_class == FAM_LS)
 			snprintf(buf, n, "74LS04 / 74LS14 (Schmitt split not available)");
-		else if (fam_class == FAM_CMOS && drive_class == DRV_STRONG)
-			snprintf(buf, n, "hex inverter, HC-class (74HC04 / 74HC14)");
-		else if (fam_class == FAM_CMOS && drive_class == DRV_WEAK)
-			snprintf(buf, n, "CD40106-class hex inverter");
+		else if (fam_class == FAM_CMOS)
+			snprintf(buf, n, "hex inverter, CMOS (74HC04 / 74HC14 / CD40106)");
 		else
-			snprintf(buf, n, "hex inverter, CMOS-class (74HC04 / 74HC14 / CD40106 not split)");
+			snprintf(buf, n, "hex inverter (family signature indeterminate)");
 		break;
 	default: /* numbered gates and buffers */
-		if (pfx)
-			snprintf(buf, n, "%s%s", pfx, e->base);
-		else if (fam_class == FAM_CMOS && drive_class == DRV_WEAK)
-			snprintf(buf, n, "%s, CD4000-class drive signature", e->label);
+		if (fam_class == FAM_LS)
+			snprintf(buf, n, "74LS%s", e->base);
 		else if (fam_class == FAM_CMOS)
 			snprintf(buf, n, "74HC-class %s (drive signature indeterminate)", e->label);
 		else
@@ -1336,6 +1338,17 @@ static void stage4_identify(const powermap_t *m, int span,
 		}
 		if (!pwr_active) return; /* power-limit path already acted */
 		if (r == 1) {
+			/* Re-confirm VCC before printing a name (Claude,
+			 * Stage 4 review): a chip that lost VCC mid-run
+			 * can be phantom-powered through its inputs, and
+			 * a dead chip passes Hi-Z checks — the 125/126
+			 * entries end on EXPECT_Z — so a name printed on
+			 * an unconfirmed rail could be a phantom verdict.
+			 * No name is printed on the abort path. */
+			if (!gates_confirm_vcc(1)) {
+				power_abort("BUS ERR - VCC lost during Stage 4 (slave watchdog); identification discarded");
+				return;
+			}
 			char name[128];
 			s4_compose_name(e, name, sizeof(name));
 			if (e->kind == EK_COUNTER && s4_modulus)
@@ -1370,8 +1383,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 	}
 
 	printf("[SCAN] Stage 2: applying power (GND first, then VCC)\r\n");
-	drive_class = DRV_INDET; /* per-scan state for Stages 3/4 */
-	fam_class = FAM_NONE;
+	fam_class = FAM_NONE; /* per-scan state for Stages 3/4 */
 	if (!power_on(m)) return; /* the abort path already removed power */
 	stage2_census(m, span);
 	if (pwr_active) {
@@ -1380,8 +1392,9 @@ static void run_powered_stages(const powermap_t *m, int span)
 		printf("[SCAN] Stage 3: pin classification (fight probe, powered)\r\n");
 		stage3_classify(m, span, &n_in, &n_out, pin_class);
 		if (pwr_active) {
-			/* Drive signature next, while the classification
-			 * is fresh: it loads only known outputs. */
+			/* Loaded fight next, while the classification
+			 * is fresh: it loads only known outputs and
+			 * records their raw MCU-side voltages. */
 			stage3_drive(span, pin_class);
 		}
 		if (pwr_active) {

@@ -19,17 +19,17 @@ and a report the master prints over SWIO.
   Stage-1 match is a map the three fitted gates can serve (VCC
   on contact 16, GND on contact 7 or 8), the tester powers the
   chip through the MOSFETs, runs the §7 fight-probe pin
-  classification (INPUT / OUTPUT / NC-TRI-ST), an
-  **output-drive signature** (a loaded fight on each output:
-  HC outputs, tens of ohms, hold the node near their rail
-  against the 330 Ω; CD4000B outputs, hundreds of ohms, sag
-  toward mid-rail — a typicals-based *signature*, never proof),
-  and then the §7 family-signature release test on the pins
-  classified INPUT only (LS vs CMOS) — outputs are never
-  release-tested, so their votes cannot pollute the family
-  verdict. Together the release test and the drive signature
-  split the families three ways: 74LS / 74HC-class /
-  CD4000-class. There is **no automatic scan**: after the boot
+  classification (INPUT / OUTPUT / NC-TRI-ST), a **loaded
+  fight** on each output (the raw loaded voltage is printed,
+  but deliberately *not* classified — while a channel drives,
+  its ADC reads the MCU side of the 330 Ω, not the DUT pin;
+  see the output-drive note below), and then the §7
+  family-signature release test on the pins classified INPUT
+  only (LS vs CMOS) — outputs are never release-tested, so
+  their votes cannot pollute the family verdict. The release
+  test is the only family evidence in this build: it splits
+  74LS from CMOS, and does not split HC from CD4000. There is
+  **no automatic scan**: after the boot
   checks the master idles, and a scan runs only when the button
   is pressed.
 - **Stage 4 (powered, NEW): functional identification.** A
@@ -49,8 +49,9 @@ and a report the master prints over SWIO.
   **74HC04 / 74HC14 / CD40106B** (one layout), and the
   tri-state buffers **74HC125 / 74HC126** (split by enable
   polarity, with an EXPECT_Z check that a disabled output
-  really lets go). The result line composes the family prefix
-  from Stage 3 (74LS… / 74HC… / class wording).
+  really lets go). The result line composes the family from
+  Stage 3 (74LS… for an LS verdict; hedged class wording for
+  CMOS, which this build cannot split further).
 
   *Tri-state matching rule:* a disabled tri-state output
   classifies as INPUT at Stage 3, so the 125/126 entries do not
@@ -61,6 +62,31 @@ and a report the master prints over SWIO.
   their first steps hold the enables inactive and verify Z on
   all outputs before enabling anything. The engine still never
   drives an entry-declared output pin, on any entry.
+  *Accepted residual:* that rule is not airtight. A released
+  open-collector / open-drain output follows pulls exactly
+  like an input, so Stage 3 can classify it INPUT and an
+  entry may later drive it; if the part then pulls it down,
+  the two fight through the channel's 330 Ω, which bounds the
+  current to ≈15 mA. That bound is why the residual is
+  accepted rather than engineered away.
+
+**Output-drive measurement (not a signature).** Stage 3 drives
+against each classified output through its 330 Ω and prints
+the raw loaded voltage — and classifies nothing from it. The
+channel ADC sits on the MCU side of the 330 Ω. In the
+input/pull modes the resistor carries ~µA, so both sides of
+it sit at the same voltage and the ADC truly reads the DUT
+pin — that is what makes the fight-probe classification work.
+In drive mode ~13 mA flows, ~4.3 V drops across the resistor,
+and the ADC reads the MCU's own output node instead
+(≈0.1–0.3 V driving LOW, ≈4.6–4.9 V driving HIGH), almost
+regardless of the DUT's output impedance. The residual
+HC-vs-CD4000 difference on the MCU side is only ~0.1 V and
+depends on the GPIO's unspecified output resistance; it is
+noted here as uncalibrated and is used nowhere. (An earlier
+build banded the reading into "strong/weak" classes; both
+families land in the same band each way, so every part read
+"weak". The bands are gone.)
 
 ## What this is / is not
 
@@ -77,14 +103,17 @@ politely refused, never powered. Thresholds are the plan's
 figures; the Phase-1 bench pass may calibrate them.
 
 **Honest limits of Stage 4:** static vectors cannot split
-Schmitt from non-Schmitt twins on a shared layout — a hex
-inverter is reported as "74HC04 / 74HC14" (or, with a weak
-drive signature, "CD40106-class"), never as one bare number.
-(The 74HC00 and 74HC132 are *not* such a pair: their pinouts
-differ, so each is named outright.) A counter whose drive
-signature is not HC-strong is reported as "74HC-class 19x" —
-CD4000 has no such part, but the wording stays a class, not a
-proof.
+Schmitt from non-Schmitt twins on a shared layout, and the
+loaded fight cannot split HC from CD4000 (see the
+output-drive note) — so a CMOS hex inverter is reported as
+"hex inverter, CMOS (74HC04 / 74HC14 / CD40106)", the full
+union, never as one bare number. (The 74HC00 and 74HC132 are
+*not* such a pair: their pinouts differ, so the two are split
+by pinout and each function is named — only the family
+prefix is hedged.) A CMOS counter is reported as "74HC-class 19x" —
+CD4000 has no such part, but the wording stays a class, not
+a proof, because nothing in this build electrically confirms
+HC over CD4000.
 
 ## Fitted power hardware (this build)
 
@@ -269,16 +298,16 @@ now runs through the powered stages:
   PIN  7 : GND       power switch Q5 (master PC3)
   PIN 14 : VCC       power switch Q9 (slave PC0)
   ...
-  PIN  3 : loaded drive holds node at 4.62 V -> strong drive (HC-class signature)
+  PIN  3 : loaded drive, MCU-side node reads 0.21 V (raw, not classified)
   ...
-  Output drive: strong - HC-class outputs.
+  Output drive: not classified - while driving, the ADC reads the MCU side of the 330 ohm, not the DUT pin; raw values only.
   Release test (family signature, INPUT pins only): drive LOW 10 us, sample at ~3 us, threshold 0.50 V.
   PIN  1 : 0.04 V at ~3 us -> leakage only - CMOS-class input
   ...
-  Family: 74HC-class - CMOS inputs (release test) with a strong output-drive signature.
+  Family: per-pin input currents consistent with CMOS - 74HC / CD4000 (inputs leak <= 1 uA class; the release test does not split HC from CD4000).
 [SCAN] Stage 4: functional identification
   Candidate: quad 2-input NAND Schmitt (132 layout) - running vectors...
-  Identified: 74HC132.
+  Identified: 74HC-class quad 2-input NAND Schmitt (132 layout) (drive signature indeterminate).
 [SCAN] Result: 8 inputs, 4 outputs, power map "Standard DIP-14".
   Power off: VCC contact 16 OFF (confirmed), GND contact 7 OFF.
 [SCAN] POC stops here: the funnel ends at Stage 4 in this build (no OLED; three of nine power gates fitted).
@@ -299,13 +328,16 @@ An empty socket reports "No chip detected".
 ### Expected results on the reference parts
 
 - **74HC132** (genuine): Stage 4 pattern matches the 132-layout
-  NAND entry → `Identified: 74HC132.`
+  NAND entry → `Identified: 74HC-class quad 2-input NAND
+  Schmitt (132 layout) (drive signature indeterminate).`
 - **CD4017**: its pin pattern (3 inputs / 11 outputs) matches no
   library entry → "functional ID is not available for this pin
   pattern in this build"; the Stage 0–3 fingerprint stands.
 - **The fake "74LS191"**: Stages 0–3 fingerprint it as a CMOS
   counter on the 191/192/193 pattern; Stage 4 is expected to
-  name it — most likely `Identified: 74HC193.`
+  name it — most likely `Identified: 74HC-class 193 (CMOS
+  family; drive signature does not confirm HC — CD4000 has no
+  such part) (COUNT modulus 16 confirmed).`
 
 ## Detection-logic simulation
 
@@ -331,8 +363,8 @@ as exactly its own entry and rejected by all others:
 python3 tools/sim_stage4.py   # all assertions pass
 ```
 
-(The powered stages' analogue behaviour — fight probe, drive
-signature, release test — is not simulated; those mechanisms are
+(The powered stages' analogue behaviour — fight probe, loaded
+fight, release test — is not simulated; those mechanisms are
 the plan §7 procedures and are bench-verified instead.)
 
 ## Files
@@ -344,7 +376,7 @@ common/pinmap_poc.h  channel tables (SLAVE_BUILD selects the half)
 common/channels.h    channel mode application + ADC/level reads
                      + the §7 release test (chan_release_test)
 master/main.c        scan, analysis, power sequencing, Stages 2/3
-                     (classification, drive signature, family),
+                     (classification, loaded fight, family),
                      Stage 4 functional ID (engine + library),
                      report via SWIO printf (relays the slave)
 slave/slave.c        pin executor + button + VCC gate (PC0)

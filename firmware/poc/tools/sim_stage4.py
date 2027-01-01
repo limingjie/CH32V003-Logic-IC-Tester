@@ -30,10 +30,12 @@ breaks the true part, or admits a wrong one, fails here:
     active HIGH) with real Z states.
 
 Assertions: each model is identified as exactly its own entry
-(and given the correct composed name for the HC+strong case),
-every other entry rejects it, tri-state entries accept their
-outputs classified INPUT or OUTPUT, and the engine never drives
-a pin outside the running entry's declared inputs.
+(and given the correct composed name for the CMOS case — the
+loaded-fight reading is never classified, so CMOS names are
+always class-hedged, never bare 74HC numbers), every other
+entry rejects it, tri-state entries accept their outputs
+classified INPUT or OUTPUT, and the engine never drives a pin
+outside the running entry's declared inputs.
 
 Run: python3 sim_stage4.py
 """
@@ -127,8 +129,14 @@ STEPS_191 = [
     SET(mask(11), 0),
     SET(mask(11), mask(11)),
     EXP(CTR_Q, 0),
+    # Direction BEFORE enable, two separate SETs (mirrors main.c):
+    # pin5=L (up) while CTEN̅ (pin 4) is still HIGH, then enable.
+    SET(CTR_IN, mask(4, 11)),
     SET(CTR_IN, mask(11)),
     CNT(14, 0, 16, 20),
+    # Disable first (pin4=H, pin5 still L, data=5), then direction
+    # pin5=H (down) while disabled; enable last, direction set.
+    SET(CTR_IN, mask(15, 10, 4, 11)),
     SET(CTR_IN, CTR_LD5),
     SET(mask(11), 0),
     SET(mask(11), mask(11)),
@@ -536,11 +544,14 @@ def bits_of(m):
     return {p for p in range(1, 17) if (m >> (p - 1)) & 1}
 
 
-# Name composition — mirror of s4_compose_name() in main.c.
+# Name composition — mirror of s4_compose_name() in main.c. The
+# loaded-fight reading is never classified (the ADC reads the MCU
+# side of the 330 ohm while driving), so there is no drive
+# parameter: a CMOS match is always class-hedged.
 LABELS = {e[1]: e for e in LIB}
 
 
-def compose_name(entry, fam, drive):
+def compose_name(entry, fam):
     kind, base = entry[0], entry[1]
     label = {
         "00": "quad 2-input NAND (7400 layout)",
@@ -552,29 +563,20 @@ def compose_name(entry, fam, drive):
         "125": "quad tri-state buffer, OE active LOW",
         "126": "quad tri-state buffer, OE active HIGH",
     }.get(base, base)
-    pfx = None
-    if fam == "LS":
-        pfx = "74LS"
-    elif fam == "CMOS" and drive == "STRONG":
-        pfx = "74HC"
     if kind == "COUNTER":
-        if pfx:
-            return f"{pfx}{base}"
+        if fam == "LS":
+            return f"74LS{base}"
         if fam == "CMOS":
             return f"74HC-class {base} (CMOS family; drive signature does not confirm HC — CD4000 has no such part)"
         return f"74-series {base} (family signature indeterminate)"
     if kind == "INV":
         if fam == "LS":
             return "74LS04 / 74LS14 (Schmitt split not available)"
-        if fam == "CMOS" and drive == "STRONG":
-            return "hex inverter, HC-class (74HC04 / 74HC14)"
-        if fam == "CMOS" and drive == "WEAK":
-            return "CD40106-class hex inverter"
-        return "hex inverter, CMOS-class (74HC04 / 74HC14 / CD40106 not split)"
-    if pfx:
-        return f"{pfx}{base}"
-    if fam == "CMOS" and drive == "WEAK":
-        return f"{label}, CD4000-class drive signature"
+        if fam == "CMOS":
+            return "hex inverter, CMOS (74HC04 / 74HC14 / CD40106)"
+        return "hex inverter (family signature indeterminate)"
+    if fam == "LS":
+        return f"74LS{base}"
     if fam == "CMOS":
         return f"74HC-class {label} (drive signature indeterminate)"
     return f"{label} (family signature indeterminate)"
@@ -613,12 +615,19 @@ MODELS = [
     (TriBuffer("74HC126 (Y=OUTPUT)", oe_active_high=True, y_classified_output=True), "126"),
 ]
 
-EXPECTED_NAMES_HC = {
-    "193": "74HC193", "192": "74HC192", "191": "74HC191",
-    "00": "74HC00", "08": "74HC08", "32": "74HC32", "86": "74HC86",
-    "132": "74HC132", "02": "74HC02",
-    "04": "hex inverter, HC-class (74HC04 / 74HC14)",
-    "125": "74HC125", "126": "74HC126",
+EXPECTED_NAMES_CMOS = {
+    "193": "74HC-class 193 (CMOS family; drive signature does not confirm HC — CD4000 has no such part)",
+    "192": "74HC-class 192 (CMOS family; drive signature does not confirm HC — CD4000 has no such part)",
+    "191": "74HC-class 191 (CMOS family; drive signature does not confirm HC — CD4000 has no such part)",
+    "00": "74HC-class quad 2-input NAND (7400 layout) (drive signature indeterminate)",
+    "08": "74HC-class quad 2-input AND (7400 layout) (drive signature indeterminate)",
+    "32": "74HC-class quad 2-input OR (7400 layout) (drive signature indeterminate)",
+    "86": "74HC-class quad 2-input XOR (7400 layout) (drive signature indeterminate)",
+    "132": "74HC-class quad 2-input NAND Schmitt (132 layout) (drive signature indeterminate)",
+    "02": "74HC-class quad 2-input NOR (02 layout) (drive signature indeterminate)",
+    "04": "hex inverter, CMOS (74HC04 / 74HC14 / CD40106)",
+    "125": "74HC-class quad tri-state buffer, OE active LOW (drive signature indeterminate)",
+    "126": "74HC-class quad tri-state buffer, OE active HIGH (drive signature indeterminate)",
 }
 EXPECTED_MODULUS = {"193": 16, "192": 10, "191": 16}
 
@@ -652,24 +661,24 @@ def main():
         check(passed == want,
               f"{model.name}: identified as {expected or 'nothing'}",
               f"passed entries: {passed}")
-        if expected in EXPECTED_NAMES_HC:
-            got = compose_name(LABELS[expected], "CMOS", "STRONG")
-            check(got == EXPECTED_NAMES_HC[expected],
-                  f"{model.name}: composed name '{EXPECTED_NAMES_HC[expected]}'",
+        if expected in EXPECTED_NAMES_CMOS:
+            got = compose_name(LABELS[expected], "CMOS")
+            check(got == EXPECTED_NAMES_CMOS[expected],
+                  f"{model.name}: composed name '{EXPECTED_NAMES_CMOS[expected]}'",
                   f"got '{got}'")
         if expected in EXPECTED_MODULUS:
             check(modulus_seen.get(expected) == EXPECTED_MODULUS[expected],
                   f"{model.name}: COUNT modulus {EXPECTED_MODULUS[expected]} recorded",
                   f"got {modulus_seen.get(expected)}")
 
-    # Name-composition spot checks beyond the HC/strong case.
-    check(compose_name(LABELS["193"], "LS", "INDET") == "74LS193",
+    # Name-composition spot checks beyond the CMOS case.
+    check(compose_name(LABELS["193"], "LS") == "74LS193",
           "naming: LS counter composes as 74LS193")
-    check(compose_name(LABELS["193"], "CMOS", "WEAK").startswith("74HC-class 193"),
-          "naming: weak-drive counter composes as 74HC-class 193")
-    check(compose_name(LABELS["04"], "CMOS", "WEAK") == "CD40106-class hex inverter",
-          "naming: weak-drive inverter composes as CD40106-class")
-    check(compose_name(LABELS["04"], "LS", "STRONG") ==
+    check(compose_name(LABELS["193"], "CMOS").startswith("74HC-class 193"),
+          "naming: CMOS counter composes as hedged 74HC-class 193")
+    check(compose_name(LABELS["04"], "CMOS") == "hex inverter, CMOS (74HC04 / 74HC14 / CD40106)",
+          "naming: CMOS inverter composes as the full union")
+    check(compose_name(LABELS["04"], "LS") ==
           "74LS04 / 74LS14 (Schmitt split not available)",
           "naming: LS inverter keeps the twin caveat")
 
