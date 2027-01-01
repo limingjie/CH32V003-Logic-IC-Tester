@@ -17,8 +17,6 @@ Design settled at FIRMWARE-PLAN Rev 8. The full build is paused at the design st
 
 A breadboard proof of concept is in progress: **unpowered pin detection only** — the pairwise diode scan that finds the GND pin, the VCC pin, NC pins and the diode fingerprint, reported over SWIO debug printf. No MOSFETs, no OLED in the POC.
 
-Earlier generations (the v1 website-driven design, the PLAN-V3 DIP-24 design, and the KiCad transcription) were removed from this repo on 2026-12-31; the design record lives in the FIRMWARE-PLAN and its review correspondence.
-
 ## Layout
 
 - `hardware/` — Lite-16 schematic of record (SVG + its generator), POC wiring diagram, pin map CSV, notes

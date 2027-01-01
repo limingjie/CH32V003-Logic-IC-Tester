@@ -160,7 +160,7 @@ channels, the inter-chip link moved off the hardware UART to a
 **software (bit-banged) UART on PC6 (TX) / PC7 (RX)** on both chips — no
 hardware UART is used anywhere. The same bus also feeds J5, now a
 **DEBUG UART** header (dev console, optional fit). The tester is a
-**standalone unit**: the website is parked, the test library lives in
+**standalone unit**: the test library lives in
 the MCU flash, and the SSD1306 OLED is the only display. The pin budget
 closes at exactly **18/18 GPIO per chip**.
 
