@@ -1167,6 +1167,18 @@ typedef struct {
 	const uint32_t *dict; /* pair dictionary for steps: S4_DICT for
 	                       * master-resident entries, the fetched
 	                       * pair table for slave-resident ones */
+	/* Name facts (S4_NFLG / S4_TSTRS, audited in
+	 * tools/library_def.py): the raw material both name
+	 * composers generate from — see s4_compose_name(). */
+	uint8_t     ls_exists;     /* a TTL (74LS-class) version exists */
+	uint8_t     cmos_exists;   /* a CMOS version exists (0: LS-only) */
+	uint8_t     has_twin_x;    /* a cross-series twin exists */
+	uint8_t     has_twin_s;    /* a same-series second number exists */
+	uint8_t     schmitt_split; /* same-series twin splits on Schmitt */
+	uint8_t     clocks;        /* counters: clock inputs 1/2; else 0 */
+	const char *twin_x;  /* cross-series twin number (74-numbered
+	                      * entries; a CD entry's is its own base) */
+	const char *twin_s;  /* same-series second number, or NULL */
 } libentry_t;
 
 /* The step tables and the library index live in the generated
@@ -1250,6 +1262,41 @@ static const uint8_t S4_FLAGS[] = {
 	0x1A, 0x0A, 0x0A, 0x0A, 0x1A, 0x0A, 0x8A, 0x0A, 0x8A, 0x0A, 0x0A, 0x0A,
 	0x0A, 0x39, 0x39, 0x39, 0x49, 0x49, 0x49, 0x19, 0x59, 0x59, 0xAA,
 };
+/* Name facts: S4_NFLG[i] = ls_exists | cmos_exists<<1
+ * | twin_x<<2 | twin_s<<3 | schmitt_split<<4 |
+ * clocks<<5, from the audited tables in
+ * tools/library_def.py. S4_TSTRS is sparse: in
+ * index order, one string per stored twin (twin_x
+ * for 74-numbered entries only — a CD entry's
+ * twin_x is its own base — then twin_s); a row's
+ * NFLG bits say how many strings it contributed. */
+static const uint8_t S4_NFLG[] = {
+	0x47, 0x47, 0x23, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03,
+	0x03, 0x07, 0x07, 0x03, 0x07, 0x03, 0x03, 0x03, 0x06, 0x06, 0x06, 0x03,
+	0x03, 0x06, 0x03, 0x03, 0x03, 0x03, 0x07, 0x07, 0x03, 0x03, 0x03, 0x03,
+	0x03, 0x07, 0x07, 0x03, 0x03, 0x07, 0x07, 0x07, 0x03, 0x03, 0x03, 0x07,
+	0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x1A, 0x02, 0x02, 0x02,
+	0x0A, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x06, 0x02, 0x06,
+	0x06, 0x06, 0x06, 0x02, 0x02, 0x02, 0x02, 0x02, 0x06, 0x06, 0x06, 0x06,
+	0x02, 0x02, 0x02, 0x06, 0x02, 0x0B, 0x03, 0x03, 0x03, 0x03, 0x01, 0x03,
+	0x03, 0x03, 0x07, 0x02, 0x03, 0x03, 0x03, 0x03, 0x01, 0x03, 0x03, 0x03,
+	0x23, 0x03, 0x03, 0x03, 0x03, 0x03, 0x06, 0x06, 0x02, 0x06, 0x06, 0x02,
+	0x06, 0x02, 0x02, 0x06, 0x06, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02,
+	0x02, 0x03, 0x03, 0x03, 0x03, 0x01, 0x03, 0x03, 0x06, 0x06, 0x02,
+};
+static const uint8_t S4_TSTRS[] = {
+	0x34, 0x30, 0x31, 0x39, 0x33, 0x00, 0x34, 0x30, 0x31, 0x39, 0x32, 0x00,
+	0x34, 0x30, 0x31, 0x36, 0x30, 0x00, 0x34, 0x30, 0x31, 0x36, 0x31, 0x00,
+	0x34, 0x30, 0x31, 0x37, 0x35, 0x00, 0x34, 0x30, 0x37, 0x35, 0x00, 0x34,
+	0x30, 0x36, 0x33, 0x00, 0x34, 0x35, 0x35, 0x36, 0x00, 0x34, 0x30, 0x31,
+	0x36, 0x32, 0x00, 0x34, 0x30, 0x31, 0x36, 0x33, 0x00, 0x34, 0x30, 0x31,
+	0x37, 0x34, 0x00, 0x34, 0x30, 0x37, 0x36, 0x00, 0x34, 0x30, 0x31, 0x39,
+	0x34, 0x00, 0x34, 0x30, 0x32, 0x35, 0x37, 0x00, 0x34, 0x30, 0x39, 0x33,
+	0x00, 0x34, 0x30, 0x37, 0x30, 0x00, 0x33, 0x38, 0x00, 0x34, 0x30, 0x31,
+	0x38, 0x32, 0x00, 0x34, 0x30, 0x31, 0x30, 0x32, 0x00, 0x34, 0x30, 0x31,
+	0x30, 0x33, 0x00, 0x34, 0x30, 0x34, 0x39, 0x00, 0x34, 0x30, 0x35, 0x30,
+	0x00,
+};
 static const uint16_t S4_MOFF[] = {
 };
 static const uint32_t S4_QPACK[] = {
@@ -1270,6 +1317,40 @@ static void lib_get(unsigned idx, libentry_t *e)
 		e->kind = (uint8_t)(fl & 0xF);
 		e->map_idx = (uint8_t)((fl >> 4) & 7);
 		e->tristate = (uint8_t)((fl >> 7) & 1);
+	}
+	{
+		uint8_t nf = S4_NFLG[idx];
+		e->ls_exists = (uint8_t)(nf & 1);
+		e->cmos_exists = (uint8_t)((nf >> 1) & 1);
+		e->has_twin_x = (uint8_t)((nf >> 2) & 1);
+		e->has_twin_s = (uint8_t)((nf >> 3) & 1);
+		e->schmitt_split = (uint8_t)((nf >> 4) & 1);
+		e->clocks = (uint8_t)((nf >> 5) & 3);
+	}
+	/* Twin strings (sparse S4_TSTRS): in index order, each
+	 * row contributed its twin_x string (74-numbered rows
+	 * only — a CD row's twin_x is its own base number and
+	 * is never stored) and its twin_s string, as its NFLG
+	 * bits record. Walk to this row's strings. */
+	e->twin_x = NULL;
+	e->twin_s = NULL;
+	{
+		const uint8_t *p = S4_TSTRS;
+		for (unsigned k = 0; k <= idx; k++) {
+			uint8_t nf = S4_NFLG[k];
+			int wx = (nf & 4) &&
+			         ((S4_FLAGS[k] & 0xF) != EK_CD);
+			int ws = (nf & 8) != 0;
+			if (k == idx) {
+				if (wx) e->twin_x = (const char *)p;
+				if (ws) e->twin_s = (const char *)
+					(wx ? p + strlen((const char *)p) + 1
+					    : p);
+				break;
+			}
+			if (wx) p += strlen((const char *)p) + 1;
+			if (ws) p += strlen((const char *)p) + 1;
+		}
 	}
 	e->base = NULL;
 	e->label = NULL;
@@ -1601,66 +1682,126 @@ static int s4_pattern_match(const libentry_t *e)
 	return 1;
 }
 
-/* Compose the honest name: family from Stage 3, the twin caveats
- * where static vectors cannot split a pair, and class wording
- * (never a bare 74-number) when the family evidence does not
- * support one. No drive measurement plays a part here: while a
- * channel drives, its ADC reads the MCU side of the 330 ohm, not
- * the DUT pin, so nothing in this build can confirm HC over
- * CD4000 — a CMOS match is always class-hedged, never a bare
- * 74HC number. */
+/* The name generator (Claude's PROPOSED-CHANGES sections
+ * 2-5, on the section-8 vehicle): every name is GENERATED
+ * from the entry's audited name facts (lib_get unpacks
+ * S4_NFLG / S4_TSTRS, authored in tools/library_def.py)
+ * plus the Stage-3 family verdict — no name is a stored
+ * string. ui_screen_v4() in oled.h builds the OLED rows
+ * from the same facts and the same rules. The core idea:
+ * a name asserts exactly the candidate set the evidence
+ * supports.
+ *   - 74X<code>: a 74-series number, family slot open
+ *     (the proposal writes the scheme "74x"; the OLED
+ *     font's range is 0x20..0x5F and the panel folds
+ *     lowercase to the same glyph, so the emitted byte
+ *     is 'X' and both surfaces show 74X).
+ *   - A candidate set spanning two series names both
+ *     (74HC<b>/CD<tx> under CMOS, 74X<b>/CD<tx> when the
+ *     family is open).
+ *   - A verdict the candidate set cannot satisfy is a
+ *     conflict, not a name: TTL-type on a part with no TTL
+ *     version gives "<b> (TTL-TYPE?)"; CMOS on an LS-only
+ *     part gives "<b> (CMOS?)".
+ * No drive measurement plays a part: while a channel
+ * drives, its ADC reads the MCU side of the 330 ohm, not
+ * the DUT pin, so nothing in this build can confirm HC
+ * over CD4000 — a single-number CMOS match stays
+ * class-hedged, never a bare 74HC number. */
+static void s4_name_core(const libentry_t *e, char *buf, unsigned n)
+{
+	if (fam_class == FAM_LS) {
+		if (!e->ls_exists) {
+			snprintf(buf, n, "%s (TTL-TYPE?)", e->base);
+			return;
+		}
+		if (e->has_twin_s)
+			snprintf(buf, n, "74LS%s/%s", e->base, e->twin_s);
+		else
+			snprintf(buf, n, "74LS%s", e->base);
+		return;
+	}
+	if (fam_class == FAM_CMOS) {
+		if (!e->cmos_exists) {
+			snprintf(buf, n, "%s (CMOS?)", e->base);
+			return;
+		}
+		if (e->kind == EK_CD) {
+			if (e->has_twin_s)
+				snprintf(buf, n, "CD%s/%s", e->base,
+				         e->twin_s);
+			else if (e->has_twin_x)
+				snprintf(buf, n, "74HC%s/CD%s", e->base,
+				         e->base);
+			else
+				snprintf(buf, n, "CD%sB", e->base);
+		} else if (e->has_twin_x)
+			snprintf(buf, n, "74HC%s/CD%s", e->base,
+			         e->twin_x);
+		else if (e->has_twin_s)
+			snprintf(buf, n, "74HC-class %s/%s", e->base,
+			         e->twin_s);
+		else
+			snprintf(buf, n, "74HC-class %s", e->base);
+		return;
+	}
+	/* Family indeterminate: the 74X scheme. */
+	if (e->kind == EK_CD) {
+		if (e->has_twin_s)
+			snprintf(buf, n, "CD%s/%s", e->base, e->twin_s);
+		else if (e->has_twin_x)
+			snprintf(buf, n, "74X%s/CD%s", e->base, e->base);
+		else
+			snprintf(buf, n, "CD%s", e->base);
+	} else if (e->has_twin_x)
+		snprintf(buf, n, "74X%s/CD%s", e->base, e->twin_x);
+	else if (e->has_twin_s)
+		snprintf(buf, n, "74X%s/%s", e->base, e->twin_s);
+	else
+		snprintf(buf, n, "74X%s", e->base);
+}
+
 static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
 {
-	switch (e->kind) {
-	case EK_COUNTER:
-		if (fam_class == FAM_LS)
-			snprintf(buf, n, "74LS%s", e->base);
-		else if (fam_class == FAM_CMOS)
-			snprintf(buf, n, "74HC-class %s (CMOS; HC not confirmed)", e->base);
-		else
-			snprintf(buf, n, "74-series %s (family indet.)", e->base);
-		break;
-	case EK_NAND_TWIN:
-		/* 00 / 132 share the quad layout and one truth table;
-		 * only the 132's Schmitt inputs differ, and nothing
-		 * available to this build separates them — the twin
-		 * verdict, exactly as for 04 / 14 below. */
+	/* The two structural twins keep their prose forms:
+	 * their candidate sets are fixed by kind, and the
+	 * Schmitt caveat is part of the sentence. */
+	if (e->kind == EK_NAND_TWIN) {
 		if (fam_class == FAM_LS)
 			snprintf(buf, n, "74LS00 / 74LS132 (Schmitt split not available)");
 		else if (fam_class == FAM_CMOS)
 			snprintf(buf, n, "74HC-class 00 / 132 (NAND; Schmitt split not available)");
 		else
-			snprintf(buf, n, "quad NAND (family indet.)");
-		break;
-	case EK_INV:
-		/* 04 / 14 / 40106 share this layout and one truth table,
-		 * and nothing available to this build separates them:
-		 * the release test sees only "CMOS", and no drive
-		 * measurement can classify (the ADC reads the MCU
-		 * side of the 330 ohm while driving). The full
-		 * union is listed. */
+			snprintf(buf, n, "74X00 / 74X132 (Schmitt split not available)");
+		return;
+	}
+	if (e->kind == EK_INV) {
 		if (fam_class == FAM_LS)
-			snprintf(buf, n, "74LS04 / 74LS14 (Schmitt split n/a)");
+			snprintf(buf, n, "74LS04 / 74LS14 (Schmitt split not available)");
 		else if (fam_class == FAM_CMOS)
 			snprintf(buf, n, "hex inverter, CMOS (74HC04 / 74HC14 / CD40106 / CD4069 / CD4584)");
 		else
-			snprintf(buf, n, "hex inverter (family indet.)");
-		break;
-	case EK_CD:
-		if (fam_class == FAM_CMOS) {
-			snprintf(buf, n, "CD%sB (%s)", e->base, e->label);
-			break;
-		}
-		/* a TTL-type match on a CD-only layout has no real
-		 * part; fall through to the generic wording */
-	default: /* numbered gates and buffers */
+			snprintf(buf, n, "hex inverter, 74X04 / 74X14 / CD40106 / CD4069 / CD4584 (family indet.)");
+		return;
+	}
+	{
+		char core[48];
+		s4_name_core(e, core, sizeof(core));
 		if (fam_class == FAM_LS)
-			snprintf(buf, n, "74LS%s", e->base);
-		else if (fam_class == FAM_CMOS)
-			snprintf(buf, n, "74HC-class %s (%s)", e->base, e->label);
-		else
-			snprintf(buf, n, "%s (family indet.)", e->label);
-		break;
+			/* LS names and the TTL conflict stand alone */
+			snprintf(buf, n, "%s", core);
+		else if (fam_class == FAM_CMOS) {
+			if (!e->cmos_exists)
+				snprintf(buf, n, "%s", core); /* conflict */
+			else if (e->kind == EK_COUNTER && e->has_twin_x)
+				snprintf(buf, n, "%s", core); /* pair names both */
+			else if (e->kind == EK_COUNTER)
+				snprintf(buf, n, "%s (CMOS; HC not confirmed)",
+				         core);
+			else
+				snprintf(buf, n, "%s (%s)", core, e->label);
+		} else
+			snprintf(buf, n, "%s (family indet.)", core);
 	}
 }
 
@@ -1720,20 +1861,31 @@ static void stage4_identify(const powermap_t *m, int span,
 			char name[128];
 			s4_compose_name(e, name, sizeof(name));
 #ifndef DEBUG
-			/* Result screen v4: ui_screen_v4 builds the
-			 * OLED name rows (family + IC code only; a
-			 * mixed candidate set combines on one line,
-			 * the hex-inverter union's two aside)
-			 * and the function row from the entry, the
-			 * family verdict and the confirmed modulus.
-			 * The console name above (and its sim mirror)
-			 * is untouched. s4_modulus was reset at the
-			 * start of the winning s4_run_entry(), so it
-			 * holds exactly this entry's confirmed
-			 * modulus, or 0 if it recorded none. */
-			ui_screen_v4(e->kind, e->base, e->label, fam_class,
-			             s4_modulus, ui_name, sizeof(ui_name),
-			             ui_func, sizeof(ui_func));
+			/* Result screen v4: ui_screen_v4 GENERATES
+			 * the OLED name rows and the function row
+			 * from the entry's name facts (the same
+			 * generator rules as the console name
+			 * above), the family verdict and the
+			 * confirmed modulus. s4_modulus was reset
+			 * at the start of the winning
+			 * s4_run_entry(), so it holds exactly this
+			 * entry's confirmed modulus, or 0 if it
+			 * recorded none. */
+			{
+				ui_facts_t fcts;
+				fcts.ls_exists = e->ls_exists;
+				fcts.cmos_exists = e->cmos_exists;
+				fcts.has_twin_x = e->has_twin_x;
+				fcts.has_twin_s = e->has_twin_s;
+				fcts.schmitt_split = e->schmitt_split;
+				fcts.clocks = e->clocks;
+				fcts.twin_x = e->twin_x;
+				fcts.twin_s = e->twin_s;
+				ui_screen_v4(e->kind, e->base, e->label,
+				             fam_class, s4_modulus, &fcts,
+				             ui_name, sizeof(ui_name),
+				             ui_func, sizeof(ui_func));
+			}
 #endif
 			if (e->kind == EK_COUNTER && s4_modulus)
 				printf("  Identified: %s (COUNT modulus %d confirmed).\r\n",

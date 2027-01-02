@@ -569,33 +569,34 @@ static int ui_wrap_name(const char *name, int first_row, int max_lines)
 /* ------------------------------------------------------------------ */
 /* The v4 name and function lines (OLED only — the console prints     */
 /* the full composed name and never needs these). ui_screen_v4()      */
-/* builds both from the identified entry's kind/base/label, the       */
-/* family verdict and a confirmed counter modulus:                    */
+/* builds both from the identified entry's kind/base/label, its       */
+/* audited name facts (ui_facts_t), the family verdict and a          */
+/* confirmed counter modulus — the generator of PROPOSED-CHANGES      */
+/* sections 2-7, on the section-8 vehicle:                          */
 /*                                                                    */
-/*   name: family + IC code only. Single-family forms mirror the      */
-/*   console prefix ("74HC-CLASS 175", "74LS174", "CD4017B"); a       */
-/*   candidate set spanning two families (a 74HC part with a CD       */
-/*   fold-in twin) combines on one line under a CMOS verdict as       */
-/*   "74HC<code>/CD<code>" — only the hex-inverter union, with        */
-/*   five candidates, takes two lines ("74HC04/14" /                  */
-/*   "CD40106/4069/4584"). An LS verdict collapses to the single       */
-/*   LS row (the CD candidate is CMOS-only), and an                   */
-/*   indeterminate verdict shows the bare candidate numbers.          */
+/*   name: family + IC code only, asserting exactly the candidate     */
+/*   set the evidence supports. A single-series CMOS match is         */
+/*   "74HC-CLASS <code>" (never a bare 74HC number) or "CD<code>B";  */
+/*   a candidate set spanning two series names both                   */
+/*   ("74HC<code>/CD<twin>"); an LS verdict collapses to the LS       */
+/*   form; an indeterminate verdict wears the 74X scheme (a CD        */
+/*   number drops its B); a verdict the candidate set cannot          */
+/*   satisfy is a conflict form ("<code> (TTL-TYPE?)", "<code>        */
+/*   (CMOS?)"). Only the hex-inverter union takes two name lines.     */
 /*                                                                    */
 /*   function: the stored label uppercased (labels already carry      */
 /*   the digit-x count forms), with a trailing " /<digits>" fold      */
-/*   suffix stripped — the fold lives in the name lines now — and     */
-/*   an abbreviation pass, applied in order, stopping as soon as      */
-/*   the line fits 21 chars:                                          */
+/*   suffix stripped, open outputs spelled in the verdict's own       */
+/*   vocabulary (OPEN-DRAIN / OPEN-COLL.), and an abbreviation        */
+/*   pass, applied in order, stopping as soon as the line fits        */
+/*   21 chars:                                                        */
 /*     BUFFER -> BUF, COUNTER -> CTR, DECODER -> DEC,                 */
-/*     EXPANDABLE -> EXP, ", " -> ",", HIGH -> HI,                    */
-/*     OPEN-DRAIN -> OD, ADDRESSABLE -> ADDR.                         */
-/*   The twin/union forms are fixed strings ("NAND SCHMITT ?",        */
-/*   "6X INVERTER SCHMITT?", "6X INVERTER FAMILY ?"); a counter's     */
-/*   function is "UP/DOWN COUNTER" plus " MOD<n>" when the run        */
-/*   confirmed a modulus (exactly 21 chars at MOD10/MOD16).           */
-/*   The pass runs ONLY in this OLED compose path; the console        */
-/*   always sees the full labels.                                     */
+/*     EXPANDABLE -> EXP, OPEN-DRAIN -> OD, OPEN-COLL. -> OC,         */
+/*     ", " -> ",", HIGH -> HI, ADDRESSABLE -> ADDR.                  */
+/*   A counter's function is generated from its confirmed             */
+/*   modulus and clock count ("U/D CTR MOD16 2-CLK"). The pass       */
+/*   runs ONLY in this OLED compose path; the console always          */
+/*   sees the full labels.                                            */
 /*                                                                    */
 /* kind is main.c's EK_* value and fam its FAM_* value (LS 1,         */
 /* CMOS 2; anything else reads as indeterminate here).                */
@@ -608,35 +609,26 @@ static int ui_wrap_name(const char *name, int first_row, int max_lines)
 #define UIF_LS        1 /* main.c FAM_LS       */
 #define UIF_CMOS      2 /* main.c FAM_CMOS     */
 
-/* Candidate sets spanning two families, as "base=fold" pairs
- * in one packed blob (the 74HC number is the base itself). All
- * fourteen pairs combine into one name line under a CMOS
- * verdict; the last seven (160-163, 174, 175, 4075) are the
- * silent coverage folds whose CD twin joins the screen here
- * for the first time. The blob is walked at run time: a
- * constant-bound array loop here was unrolled per entry by
- * the compiler (~45 B of code per fold), a data-driven walk
- * stays one loop however many pairs are added. */
-static const char UI_FOLD_MAP[] =
-	"85=4063\0" "139=4556\0" "160=40160\0" "161=40161\0"
-	"162=40162\0" "163=40163\0" "173=4076\0" "174=40174\0"
-	"175=40175\0" "182=40182\0" "257=40257\0" "4049=4049\0"
-	"4050=4050\0" "4075=4075\0";
-
-static const char *ui_fold_of(const char *base)
-{
-	size_t bl = strlen(base);
-	for (const char *p = UI_FOLD_MAP; *p;) {
-		size_t il = strlen(p);
-		/* an item is "base=fold": the base matches when
-		 * it fills the item exactly up to the '=' */
-		if (il > bl && p[bl] == '=' &&
-		    memcmp(p, base, bl) == 0)
-			return p + bl + 1;
-		p += il + 1;
-	}
-	return NULL;
-}
+/* The identified entry's name facts, audited in
+ * tools/library_def.py and carried to the master in the
+ * generated S4_NFLG / S4_TSTRS tables (lib_get() unpacks
+ * them into libentry_t; stage4_identify() passes them
+ * across). ui_screen_v4() generates the name and function
+ * rows from these facts + the family verdict — the same
+ * generator rules s4_compose_name() implements for the
+ * console (PROPOSED-CHANGES sections 2-8): no name is a
+ * stored string anywhere. */
+typedef struct {
+	int ls_exists;     /* a TTL (74LS-class) version exists */
+	int cmos_exists;   /* a CMOS version exists (0: LS-only) */
+	int has_twin_x;    /* a cross-series twin exists */
+	int has_twin_s;    /* a same-series second number exists */
+	int schmitt_split; /* the same-series twin splits on Schmitt */
+	int clocks;        /* counters: clock inputs 1/2; else 0 */
+	const char *twin_x; /* cross-series twin number (74-numbered
+	                     * entries; a CD entry's is its own base) */
+	const char *twin_s; /* same-series second number, or NULL */
+} ui_facts_t;
 
 static void ui_replace_all(char *s, const char *from, const char *to)
 {
@@ -649,7 +641,8 @@ static void ui_replace_all(char *s, const char *from, const char *to)
 	}
 }
 
-static void ui_label_line(const char *label, char *out, unsigned n)
+static void ui_label_line(const char *label, int fam, char *out,
+                          unsigned n)
 {
 	unsigned i = 0;
 	for (; i + 1 < n && label[i]; i++) {
@@ -668,11 +661,21 @@ static void ui_label_line(const char *label, char *out, unsigned n)
 			if (*q == 0 && q > p + 2) { *p = 0; break; }
 		}
 	}
+	/* Open outputs in the verdict's own vocabulary
+	 * (section 7): a bipolar die's open output is a
+	 * collector, a CMOS die's is a drain. The stored
+	 * label always says open-drain; a TTL-type verdict
+	 * rewrites it before the fit pass, which may still
+	 * abbreviate either spelled form when it cannot
+	 * fit (OPEN-DRAIN -> OD, OPEN-COLL. -> OC). */
+	if (fam == UIF_LS)
+		ui_replace_all(out, "OPEN-DRAIN", "OPEN-COLL.");
 	static const char *const rules[][2] = {
 		{ "BUFFER", "BUF" }, { "COUNTER", "CTR" },
 		{ "DECODER", "DEC" }, { "EXPANDABLE", "EXP" },
+		{ "OPEN-DRAIN", "OD" }, { "OPEN-COLL.", "OC" },
 		{ ", ", "," }, { "HIGH", "HI" },
-		{ "OPEN-DRAIN", "OD" }, { "ADDRESSABLE", "ADDR" },
+		{ "ADDRESSABLE", "ADDR" },
 	};
 	for (unsigned r = 0; r < sizeof(rules) / sizeof(rules[0]); r++) {
 		if (strlen(out) <= UI_COLS) break;
@@ -681,7 +684,7 @@ static void ui_label_line(const char *label, char *out, unsigned n)
 }
 
 static void ui_screen_v4(int kind, const char *base, const char *label,
-                         int fam, int modulus,
+                         int fam, int modulus, const ui_facts_t *f,
                          char *name, unsigned nname,
                          char *func, unsigned nfunc)
 {
@@ -692,7 +695,8 @@ static void ui_screen_v4(int kind, const char *base, const char *label,
 		else if (fam == UIF_LS)
 			snprintf(name, nname, "74LS04/14");
 		else
-			snprintf(name, nname, "04/14/40106/4069/4584");
+			snprintf(name, nname,
+			         "74X04/14\nCD40106/4069/4584");
 		snprintf(func, nfunc, "%s",
 		         (fam == UIF_LS || fam == UIF_CMOS)
 		         ? "6X INVERTER SCHMITT?"
@@ -703,44 +707,80 @@ static void ui_screen_v4(int kind, const char *base, const char *label,
 		if (fam == UIF_CMOS)
 			snprintf(name, nname, "74HC-CLASS 00/132");
 		else if (fam == UIF_LS)
-			snprintf(name, nname, "74LS 00/132");
+			snprintf(name, nname, "74LS00/132");
 		else
-			snprintf(name, nname, "00/132");
-		snprintf(func, nfunc, "NAND SCHMITT ?");
+			snprintf(name, nname, "74X00/132");
+		snprintf(func, nfunc, "4X NAND GATES");
 		return;
 	}
-	const char *fold = NULL;
-	if (kind == UIK_PART)
-		fold = ui_fold_of(base);
-	if (fam == UIF_CMOS) {
-		if (fold)
-			snprintf(name, nname, "74HC%s/CD%s", base, fold);
-		else if (kind == UIK_CD)
-			snprintf(name, nname, "CD%sB", base);
+	/* The generated name — the same rules as the console's
+	 * s4_name_core(): an LS verdict collapses to the LS
+	 * form, a cross-series candidate set names both series,
+	 * an open family wears the 74X scheme (a CD number
+	 * drops its B), and a verdict the candidate set cannot
+	 * satisfy is a conflict form, never a name. */
+	if (fam == UIF_LS) {
+		if (!f->ls_exists)
+			snprintf(name, nname, "%s (TTL-TYPE?)", base);
+		else if (f->has_twin_s)
+			snprintf(name, nname, "74LS%s/%s", base,
+			         f->twin_s);
+		else
+			snprintf(name, nname, "74LS%s", base);
+	} else if (fam == UIF_CMOS) {
+		if (!f->cmos_exists)
+			snprintf(name, nname, "%s (CMOS?)", base);
+		else if (kind == UIK_CD) {
+			if (f->has_twin_s)
+				snprintf(name, nname, "CD%s/%s", base,
+				         f->twin_s);
+			else if (f->has_twin_x)
+				snprintf(name, nname, "74HC%s/CD%s",
+				         base, base);
+			else
+				snprintf(name, nname, "CD%sB", base);
+		} else if (f->has_twin_x)
+			snprintf(name, nname, "74HC%s/CD%s", base,
+			         f->twin_x);
+		else if (f->has_twin_s)
+			snprintf(name, nname, "74HC-CLASS %s/%s", base,
+			         f->twin_s);
 		else
 			snprintf(name, nname, "74HC-CLASS %s", base);
-	} else if (fam == UIF_LS) {
-		snprintf(name, nname, "74LS%s", base);
 	} else {
-		if (fold && strcmp(fold, base) != 0)
-			snprintf(name, nname, "%s/%s", base, fold);
-		else if (kind == UIK_COUNTER)
-			snprintf(name, nname, "74-SERIES %s", base);
+		if (kind == UIK_CD) {
+			if (f->has_twin_s)
+				snprintf(name, nname, "CD%s/%s", base,
+				         f->twin_s);
+			else if (f->has_twin_x)
+				snprintf(name, nname, "74X%s/CD%s", base,
+				         base);
+			else
+				snprintf(name, nname, "CD%s", base);
+		} else if (f->has_twin_x)
+			snprintf(name, nname, "74X%s/CD%s", base,
+			         f->twin_x);
+		else if (f->has_twin_s)
+			snprintf(name, nname, "74X%s/%s", base,
+			         f->twin_s);
 		else
-			snprintf(name, nname, "%s", base);
+			snprintf(name, nname, "74X%s", base);
 	}
 	if (kind == UIK_COUNTER) {
-		/* All four counter entries (190-193) are up/down
-		 * counters; the label is a placeholder, so the
-		 * function text is fixed and the confirmed
-		 * modulus rides on the same line. */
+		/* Section 6: the confirmed modulus and the
+		 * entry's clock count — the two facts that
+		 * separate 190/191 (one clock, direction pin)
+		 * from 192/193 (two clocks) and each pair by
+		 * modulus. The label is a placeholder, so the
+		 * function text is generated, not read. */
 		if (modulus)
-			snprintf(func, nfunc, "UP/DOWN COUNTER MOD%d",
-			         modulus);
+			snprintf(func, nfunc, "U/D CTR MOD%d %d-CLK",
+			         modulus, f->clocks);
 		else
-			snprintf(func, nfunc, "UP/DOWN COUNTER");
+			snprintf(func, nfunc, "U/D CTR %d-CLK",
+			         f->clocks);
 	} else {
-		ui_label_line(label, func, nfunc);
+		ui_label_line(label, fam, func, nfunc);
 	}
 }
 

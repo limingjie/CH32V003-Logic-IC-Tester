@@ -1266,45 +1266,99 @@ def bits_of(m):
     return {p for p in range(1, 17) if (m >> (p - 1)) & 1}
 
 
-# Name composition — mirror of s4_compose_name() in main.c. The
-# loaded-fight reading is never classified (the ADC reads the MCU
-# side of the 330 ohm while driving), so there is no drive
-# parameter: a CMOS match is always class-hedged.
+# Name composition — mirror of s4_compose_name() in main.c, with
+# this file's own indeterminate tail ("family signature
+# indeterminate"; main.c prints "(family indet.)"). Names are
+# GENERATED from the audited facts in library_def.py (LS_EXISTS,
+# LS_ONLY, TWIN_X, TWIN_S) plus the family verdict — the same
+# generator the firmware runs (PROPOSED-CHANGES sections 2-5,
+# on the section-8 vehicle). The loaded-fight reading is never
+# classified (the ADC reads the MCU side of the 330 ohm while
+# driving), so there is no drive parameter: a CMOS match is
+# always class-hedged unless the candidate set names both
+# series.
 LABELS = {e[1]: e for e in LIB}
+
+try:
+    import library_def as _name_ld
+    _FACTS = {
+        e[1]: {
+            "ls": e[1] in _name_ld.LS_EXISTS,
+            "cmos": e[1] not in _name_ld.LS_ONLY,
+            "tx": _name_ld.TWIN_X.get(e[1]),
+            "ts": _name_ld.TWIN_S.get(e[1]),
+        }
+        for e in _name_ld.ENTRIES
+    }
+except ImportError:
+    _FACTS = {}
+
+
+def _name_core(entry, fam):
+    kind, base = entry[0], entry[1]
+    f = _FACTS[base]
+    if fam == "LS":
+        if not f["ls"]:
+            return f"{base} (TTL-TYPE?)"
+        if f["ts"]:
+            return f"74LS{base}/{f['ts']}"
+        return f"74LS{base}"
+    if fam == "CMOS":
+        if not f["cmos"]:
+            return f"{base} (CMOS?)"
+        if kind == "CD":
+            if f["ts"]:
+                return f"CD{base}/{f['ts']}"
+            if f["tx"]:
+                return f"74HC{base}/CD{base}"
+            return f"CD{base}B"
+        if f["tx"]:
+            return f"74HC{base}/CD{f['tx']}"
+        if f["ts"]:
+            return f"74HC-class {base}/{f['ts']}"
+        return f"74HC-class {base}"
+    if kind == "CD":
+        if f["ts"]:
+            return f"CD{base}/{f['ts']}"
+        if f["tx"]:
+            return f"74X{base}/CD{base}"
+        return f"CD{base}"
+    if f["tx"]:
+        return f"74X{base}/CD{f['tx']}"
+    if f["ts"]:
+        return f"74X{base}/{f['ts']}"
+    return f"74X{base}"
 
 
 def compose_name(entry, fam):
     kind, base = entry[0], entry[1]
     label = entry[8]
-    if kind == "COUNTER":
-        if fam == "LS":
-            return f"74LS{base}"
-        if fam == "CMOS":
-            return f"74HC-class {base} (CMOS; HC not confirmed)"
-        return f"74-series {base} (family signature indeterminate)"
     if kind == "NAND_TWIN":
         if fam == "LS":
             return "74LS00 / 74LS132 (Schmitt split not available)"
         if fam == "CMOS":
             return "74HC-class 00 / 132 (NAND; Schmitt split not available)"
-        return "quad NAND (family indet.)"
-    if kind == "CD":
-        if fam == "CMOS":
-            return f"CD{base}B ({label})"
-        if fam == "LS":
-            return f"74LS{base}"
-        return f"{label} (family signature indeterminate)"
+        return "74X00 / 74X132 (Schmitt split not available)"
     if kind == "INV":
         if fam == "LS":
             return "74LS04 / 74LS14 (Schmitt split not available)"
         if fam == "CMOS":
             return "hex inverter, CMOS (74HC04 / 74HC14 / CD40106 / CD4069 / CD4584)"
-        return "hex inverter (family signature indeterminate)"
+        return ("hex inverter, 74X04 / 74X14 / CD40106 / CD4069 / "
+                "CD4584 (family signature indeterminate)")
+    core = _name_core(entry, fam)
     if fam == "LS":
-        return f"74LS{base}"
+        return core
     if fam == "CMOS":
-        return f"74HC-class {base} ({label})"
-    return f"{label} (family signature indeterminate)"
+        f = _FACTS[base]
+        if not f["cmos"]:
+            return core
+        if kind == "COUNTER" and f["tx"]:
+            return core
+        if kind == "COUNTER":
+            return f"{core} (CMOS; HC not confirmed)"
+        return f"{core} ({label})"
+    return f"{core} (family signature indeterminate)"
 
 
 # ------------------------------------------------------------------
@@ -3969,111 +4023,111 @@ MODELS = [
 ]
 
 EXPECTED_NAMES_CMOS = {
-    "193": "74HC-class 193 (CMOS; HC not confirmed)",
-    "192": "74HC-class 192 (CMOS; HC not confirmed)",
+    "193": "74HC193/CD40193",
+    "192": "74HC192/CD40192",
     "191": "74HC-class 191 (CMOS; HC not confirmed)",
     "00": "74HC-class 00 / 132 (NAND; Schmitt split not available)",
-    "08": "74HC-class 08 (AND)",
-    "32": "74HC-class 32 (OR)",
-    "86": "74HC-class 86 (XOR)",
-    "02": "74HC-class 02 (NOR)",
+    "08": "74HC-class 08 (4X AND gates)",
+    "32": "74HC-class 32 (4X OR gates)",
+    "86": "74HC-class 86 (4X XOR gates)",
+    "02": "74HC-class 02 (4X NOR gates)",
     "04": "hex inverter, CMOS (74HC04 / 74HC14 / CD40106 / CD4069 / CD4584)",
     "125": "74HC-class 125 (tri-state buffer, OE low)",
     "126": "74HC-class 126 (tri-state buffer, OE high)",
-    "138": "74HC-class 138 (3-to-8 decoder)",
+    "138": "74HC-class 138 (3-to-8 dec, act-L)",
     "157": "74HC-class 157 (4X 2-to-1 mux)",
-    "160": "74HC-class 160 (BCD counter)",
-    "161": "74HC-class 161 (binary counter)",
+    "160": "74HC160/CD40160 (BCD counter)",
+    "161": "74HC161/CD40161 (binary counter)",
     "165": "74HC-class 165 (PISO shift register)",
-    "175": "74HC-class 175 (4X D flip-flop)",
+    "175": "74HC175/CD40175 (4X D flip-flop)",
     "595": "74HC-class 595 (SIPO shift register)",
     "74": "74HC-class 74 (2X D flip-flop)",
     "112": "74HC-class 112 (2X JK flip-flop)",
-    "4060": "CD4060B (14-stage counter)",
-    "4511": "CD4511B (BCD-7seg decoder)",
-    "4543": "CD4543B (BCD-7seg LCD decoder)",
-    "10": "74HC-class 10 (3X 3-in NAND)",
-    "27": "74HC-class 27 (3X 3-in NOR)",
-    "4075": "74HC-class 4075 (3X 3-in OR)",
-    "20": "74HC-class 20 (2X 4-in NAND)",
-    "21": "74HC-class 21 (2X 4-in AND)",
-    "30": "74HC-class 30 (8-in NAND)",
-    "42": "74HC-class 42 (BCD-decimal decoder)",
-    "85": "74HC-class 85 (4-bit comparator /4063)",
-    "139": "74HC-class 139 (2X 2-to-4 decoder /4556)",
+    "4060": "74HC4060/CD4060 (14-stage counter + osc)",
+    "4511": "74HC4511/CD4511 (BCD-7seg decoder)",
+    "4543": "74HC4543/CD4543 (BCD-7seg LCD decoder)",
+    "10": "74HC-class 10 (3X 3-in NAND gates)",
+    "27": "74HC-class 27 (3X 3-in NOR gates)",
+    "4075": "74HC4075/CD4075 (3X 3-in OR gates)",
+    "20": "74HC-class 20 (2X 4-in NAND gates)",
+    "21": "74HC-class 21 (2X 4-in AND gates)",
+    "30": "74HC-class 30 (8-in NAND gate)",
+    "42": "74HC-class 42 (BCD-decimal, act-L)",
+    "85": "74HC85/CD4063 (4-bit comparator)",
+    "139": "74HC139/CD4556 (2X 2-to-4 decoder)",
     "155": "74HC-class 155 (2X 2-to-4 demux)",
     "156": "74HC-class 156 (2X demux, open-drain)",
     "158": "74HC-class 158 (4X 2-to-1 mux, inv)",
     "279": "74HC-class 279 (4X SR latch)",
     "280": "74HC-class 280 (9-bit parity gen)",
-    "162": "74HC-class 162 (BCD counter, sync clear)",
-    "163": "74HC-class 163 (binary counter, sync clear)",
+    "162": "74HC162/CD40162 (BCD counter, sync clear)",
+    "163": "74HC163/CD40163 (binary counter, sync clear)",
     "164": "74HC-class 164 (8-bit SIPO shift reg)",
     "166": "74HC-class 166 (8-bit PISO shift reg)",
-    "174": "74HC-class 174 (6X D flip-flop)",
-    "173": "74HC-class 173 (4X D register tri /4076)",
-    "194": "74HC-class 194 (4-bit universal shift)",
+    "174": "74HC174/CD40174 (6X D flip-flop)",
+    "173": "74HC173/CD4076 (4X D register tri)",
+    "194": "74HC194/CD40194 (4-bit universal shift)",
     "195": "74HC-class 195 (4-bit shift reg, J/K)",
     "251": "74HC-class 251 (8-to-1 mux, tri)",
     "253": "74HC-class 253 (2X 4-to-1 mux, tri)",
-    "257": "74HC-class 257 (4X mux tri /40257)",
+    "257": "74HC257/CD40257 (4X mux tri)",
     "258": "74HC-class 258 (4X mux tri, inv)",
     "47": "74HC-class 47 (BCD-7seg dec, act-L)",
-    "48": "74HC-class 48 (BCD-7seg decoder)",
+    "48": "74HC-class 48 (BCD-7seg dec, act-H)",
     "365": "74HC-class 365 (6X buffer, tri)",
     "366": "74HC-class 366 (6X buffer inv, tri)",
-    "367": "74HC-class 367 (6X buffer tri split)",
-    "368": "74HC-class 368 (6X buf inv tri spl)",
+    "367": "74HC-class 367 (6X buffer tri 4+2)",
+    "368": "74HC-class 368 (6X inv buf tri 4+2)",
     "393": "74HC-class 393 (2X 4-bit counter)",
-    "4011": "CD4011B (4X NAND (4011/4093))",
-    "4012": "CD4012B (2X 4-in NAND)",
-    "4023": "CD4023B (3X 3-in NAND)",
-    "4025": "CD4025B (3X 3-in NOR)",
-    "4030": "CD4030B (4X XOR (4030/4070))",
-    "4071": "CD4071B (4X OR)",
-    "4077": "CD4077B (4X XNOR)",
-    "4081": "CD4081B (4X AND)",
-    "4082": "CD4082B (2X 4-in AND)",
+    "4011": "CD4011/4093 (4X NAND gates)",
+    "4012": "CD4012B (2X 4-in NAND gates)",
+    "4023": "CD4023B (3X 3-in NAND gates)",
+    "4025": "CD4025B (3X 3-in NOR gates)",
+    "4030": "CD4030/4070 (4X XOR gates)",
+    "4071": "CD4071B (4X OR gates)",
+    "4077": "CD4077B (4X XNOR gates)",
+    "4081": "CD4081B (4X AND gates)",
+    "4082": "CD4082B (2X 4-in AND gates)",
     "4085": "CD4085B (2X AOI + inhibit)",
-    "4086": "CD4086B (4-wide AOI, expandable)",
+    "4086": "CD4086B (4-wide AOI, expand)",
     "4041": "CD4041B (4X true/comp buffer)",
     "4013": "CD4013B (2X D flip-flop)",
-    "4028": "CD4028B (BCD-decimal decoder)",
+    "4028": "74HC4028/CD4028 (BCD-decimal, act-H)",
     "4555": "CD4555B (2X 1-of-4 decoder)",
-    "4015": "CD4015B (2X 4-bit shift reg)",
-    "4017": "CD4017B (decade counter)",
-    "4020": "CD4020B (14-stage counter)",
-    "4040": "CD4040B (12-stage counter)",
+    "4015": "74HC4015/CD4015 (2X 4-bit shift reg)",
+    "4017": "74HC4017/CD4017 (decade counter)",
+    "4020": "74HC4020/CD4020 (14-stage counter)",
+    "4040": "74HC4040/CD4040 (12-stage counter)",
     "4021": "CD4021B (8-bit PISO shift reg)",
     "4014": "CD4014B (8-bit PISO, sync load)",
     "4026": "CD4026B (counter + 7seg dec)",
     "4033": "CD4033B (counter 7seg + RBI)",
     "4029": "CD4029B (preset up/down counter)",
-    "4510": "CD4510B (preset BCD up/down)",
-    "4516": "CD4516B (preset binary up/down)",
-    "4518": "CD4518B (2X BCD counter)",
-    "4520": "CD4520B (2X binary counter)",
+    "4510": "74HC4510/CD4510 (preset BCD up/down)",
+    "4516": "74HC4516/CD4516 (preset binary up/down)",
+    "4518": "74HC4518/CD4518 (2X BCD counter)",
+    "4520": "74HC4520/CD4520 (2X binary counter)",
     "4042": "CD4042B (4X D latch)",
-    "4043": "CD4043B (4X SR latch, tri)",
-    "4044": "CD4044B (4X SR latch tri, AL)",
-    "4094": "CD4094B (shift + latch, tri)",
+    "4043": "CD4043B (4X SR latch tri act-H)",
+    "4044": "CD4044B (4X SR latch tri act-L)",
+    "4094": "74HC4094/CD4094 (shift + latch, tri)",
     "4502": "CD4502B (6X inverter, strobed)",
-    "03": "74HC-class 03 (NAND, open-drain (03/38))",
+    "03": "74HC-class 03/38 (4X NAND, open-drain)",
     "05": "74HC-class 05 (6X inverter, open-drain)",
-    "09": "74HC-class 09 (4X AND, open-drain)",
-    "33": "74HC-class 33 (4X NOR, open-drain)",
-    "266": "74HC-class 266 (4X XNOR, open-drain)",
-    "260": "74HC-class 260 (2X 5-in NOR)",
-    "137": "74HC-class 137 (3-8 decoder + latch)",
+    "09": "74HC-class 09 (4X AND gates, open-drain)",
+    "33": "74HC-class 33 (4X NOR gates, open-drain)",
+    "266": "74HC-class 266 (4X XNOR gates, open-drain)",
+    "260": "260 (CMOS?)",
+    "137": "74HC-class 137 (3-to-8 dec + latch)",
     "147": "74HC-class 147 (priority encoder)",
     "148": "74HC-class 148 (priority encoder EI)",
-    "182": "74HC-class 182 (look-ahead carry /40182)",
+    "182": "74HC182/CD40182 (look-ahead carry)",
     "238": "74HC-class 238 (3-to-8 dec, act-H)",
     "259": "74HC-class 259 (8-bit addressable latch)",
     "375": "74HC-class 375 (4X D latch, dual out)",
     "378": "74HC-class 378 (6X D FF, enable)",
     "379": "74HC-class 379 (4X D FF, dual out)",
-    "399": "74HC-class 399 (4X mux register)",
+    "399": "399 (CMOS?)",
     "107": "74HC-class 107 (2X JK flip-flop)",
     "109": "74HC-class 109 (2X J-/K flip-flop)",
     "113": "74HC-class 113 (2X JK, preset)",
@@ -4083,17 +4137,17 @@ EXPECTED_NAMES_CMOS = {
     "590": "74HC-class 590 (8-bit counter + reg)",
     "594": "74HC-class 594 (SIPO shift + storage)",
     "597": "74HC-class 597 (PISO shift + storage)",
-    "40102": "74HC-class 40102 (down counter, BCD)",
-    "40103": "74HC-class 40103 (down counter, bin)",
-    "4001": "CD4001B (4X NOR)",
-    "4002": "CD4002B (2X 4-in NOR)",
-    "4072": "CD4072B (2X 4-in OR)",
-    "4073": "CD4073B (3X 3-in AND)",
-    "4078": "CD4078B (8-in NOR/OR)",
+    "40102": "74HC40102/CD40102 (down counter, BCD)",
+    "40103": "74HC40103/CD40103 (down counter, bin)",
+    "4001": "CD4001B (4X NOR gates)",
+    "4002": "74HC4002/CD4002 (2X 4-in NOR gates)",
+    "4072": "74HC4072/CD4072 (2X 4-in OR gates)",
+    "4073": "CD4073B (3X 3-in AND gates)",
+    "4078": "74HC4078/CD4078 (8-in NOR/OR gate)",
     "4008": "CD4008B (4-bit full adder)",
     "4019": "CD4019B (4X AND-OR select)",
-    "4022": "CD4022B (8X counter/divider)",
-    "4024": "CD4024B (7-stage ripple ctr)",
+    "4022": "74HC4022/CD4022 (octal counter)",
+    "4024": "74HC4024/CD4024 (7-stage ripple ctr)",
     "4027": "CD4027B (2X JK flip-flop)",
     "4048": "CD4048B (multifunction gate)",
     "4099": "CD4099B (8-bit latch /4724)",
@@ -4106,12 +4160,12 @@ EXPECTED_NAMES_CMOS = {
     "77": "74HC-class 77 (4X D latch)",
     "78": "74HC-class 78 (2X JK, preset)",
     "90": "74HC-class 90 (decade counter)",
-    "92": "74HC-class 92 (divide-by-12 ctr)",
+    "92": "92 (CMOS?)",
     "93": "74HC-class 93 (binary counter)",
     "95": "74HC-class 95 (4-bit shift register)",
-    "4049": "74HC-class 4049 (6X inverter buffer)",
-    "4050": "74HC-class 4050 (6X buffer)",
-    "40107": "CD40107B (2X NAND, open-drain)",
+    "4049": "74HC4049/CD4049 (6X inverter buffer)",
+    "4050": "74HC4050/CD4050 (6X buffer)",
+    "40107": "CD40107B (2X NAND gates, open-drain)",
 }
 EXPECTED_MODULUS = {"193": 16, "192": 10, "191": 16, "190": 10}
 
@@ -4390,8 +4444,21 @@ def main():
     # Name-composition spot checks beyond the CMOS case.
     check(compose_name(LABELS["193"], "LS") == "74LS193",
           "naming: LS counter composes as 74LS193")
-    check(compose_name(LABELS["193"], "CMOS").startswith("74HC-class 193"),
-          "naming: CMOS counter composes as hedged 74HC-class 193")
+    check(compose_name(LABELS["193"], "CMOS") == "74HC193/CD40193",
+          "naming: CMOS counter with CD twin composes as the pair")
+    check(compose_name(LABELS["4017"], "CMOS") ==
+          "74HC4017/CD4017 (decade counter)",
+          "naming: CMOS CD4017 composes as the 74HC/CD pair")
+    check(compose_name(LABELS["4017"], "LS") == "4017 (TTL-TYPE?)",
+          "naming: TTL-type verdict on a CD-only part is a conflict")
+    check(compose_name(LABELS["92"], "CMOS") == "92 (CMOS?)",
+          "naming: CMOS verdict on the LS-only 92 is a conflict")
+    check(compose_name(LABELS["32"], "INDET") ==
+          "74X32 (family signature indeterminate)",
+          "naming: indeterminate 32 composes in the 74X scheme")
+    check(compose_name(LABELS["4001"], "INDET") ==
+          "CD4001 (family signature indeterminate)",
+          "naming: indeterminate CD4001 drops the B, keeps CD")
     check(compose_name(LABELS["04"], "CMOS") == "hex inverter, CMOS (74HC04 / 74HC14 / CD40106 / CD4069 / CD4584)",
           "naming: CMOS inverter composes as the full union")
     check(compose_name(LABELS["04"], "LS") ==
@@ -4405,47 +4472,55 @@ def main():
           "naming: CMOS quad NAND composes as the hedged 00/132 twin")
 
     # ---- CD4046B possible-match guard (mirrors main.c) ----
-    # The firmware offers "Possible: CD4046B" when a Standard
-    # DIP-16 classification has pins 1/2/4 OUTPUT and
-    # 3/5/9/10/14 INPUT. Pin 13 (a tri-state output sitting
-    # Hi-Z) counts as an output when it classifies OUTPUT,
-    # or when it classifies INPUT but the release test
-    # flagged it output-like (rel_m bit 12). The R/C timing
+    # The firmware offers "Possible: CD4046B" on the
+    # classification the hardware actually produces for a
+    # real 4046 (owner's bench part, 2027-01-01): pins
+    # 1/2/4 classify OUTPUT, pins 3/5/9/10/14 INPUT, and
+    # pin 13 — a tri-state output sitting Hi-Z while its
+    # inputs sit equal — classifies INPUT in the fight
+    # probe but is flagged output-like by the release test
+    # (rel_out_mask). The predicate accepts pin 13 as a
+    # fight-verified OUTPUT or as an INPUT carrying that
+    # flag; a plain INPUT there rejects. The R/C timing
     # pins 6/7/11/12 and the Zener pin 15 are don't-care.
     # The offer is sound only while no library entry's
-    # declared masks satisfy the same stable signature —
-    # guard that here as the library grows, and verify the
-    # predicate mirror itself.
+    # declared masks satisfy the same signature — guard
+    # that here as the library grows (an entry declaring
+    # pin 13 as an input is tested with the flag set, the
+    # weakest case), and verify the predicate mirror.
     SIG_OUT = (1, 2, 4)
     SIG_IN = (3, 5, 9, 10, 14)
-    BIT13 = 1 << 12
 
-    def sig4046(in_m, out_m, rel_m=0):
-        if not all(out_m >> (p - 1) & 1 for p in SIG_OUT):
+    def sig4046(in_m, out_m, rel_out_m):
+        if not (all(out_m >> (p - 1) & 1 for p in SIG_OUT)
+                and all(in_m >> (p - 1) & 1 for p in SIG_IN)):
             return False
-        if not all(in_m >> (p - 1) & 1 for p in SIG_IN):
-            return False
-        if out_m & BIT13:
-            return True
-        return bool(in_m & BIT13 and rel_m & BIT13)
+        return bool(out_m >> 12 & 1) or (bool(in_m >> 12 & 1)
+                                         and bool(rel_out_m >> 12 & 1))
 
     for e in LIB:
         if e[2] == 16:
-            check(not sig4046(e[3], e[4]),
+            rel = (1 << 12) if (e[3] >> 12) & 1 else 0
+            check(not sig4046(e[3], e[4], rel),
                   f"4046 signature collides with entry {e[1]}")
-    fp_in = sum(1 << (p - 1) for p in SIG_IN)
-    fp_out = sum(1 << (p - 1) for p in SIG_OUT) | BIT13
-    check(sig4046(fp_in, fp_out),
-          "4046 predicate accepts its own fingerprint")
-    check(sig4046(fp_in | BIT13, fp_out & ~BIT13, BIT13),
-          "4046 predicate accepts pin 13 INPUT + release flag")
-    check(not sig4046(fp_in | BIT13, fp_out & ~BIT13),
-          "4046 predicate rejects pin 13 INPUT without release flag")
+    fp_in = sum(1 << (p - 1) for p in SIG_IN) | (1 << 12)
+    fp_out = sum(1 << (p - 1) for p in SIG_OUT)
+    fp_rel = 1 << 12
+    check(sig4046(fp_in, fp_out, fp_rel),
+          "4046 predicate accepts the hardware fingerprint "
+          "(pin 13 INPUT + release flag)")
+    check(sig4046(fp_in & ~(1 << 12), fp_out | (1 << 12), 0),
+          "4046 predicate accepts pin 13 as a fight-verified OUTPUT")
+    check(not sig4046(fp_in, fp_out, 0),
+          "4046 predicate rejects pin 13 as a plain INPUT "
+          "(no release flag)")
+    check(not sig4046(fp_in & ~(1 << 12), fp_out, fp_rel),
+          "4046 predicate rejects pin 13 absent (NC)")
     for p in SIG_OUT:
-        check(not sig4046(fp_in, fp_out & ~(1 << (p - 1))),
+        check(not sig4046(fp_in, fp_out & ~(1 << (p - 1)), fp_rel),
               f"4046 predicate rejects missing output pin {p}")
     for p in SIG_IN:
-        check(not sig4046(fp_in & ~(1 << (p - 1)), fp_out),
+        check(not sig4046(fp_in & ~(1 << (p - 1)), fp_out, fp_rel),
               f"4046 predicate rejects missing input pin {p}")
 
     total = "ALL PASS" if failures == 0 else f"{failures} FAILURES"
