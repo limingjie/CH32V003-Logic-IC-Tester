@@ -30,6 +30,14 @@
  * The design record is schmitt_exp_model.py, alongside this
  * file. Build: this directory's Makefile (console-style,
  * always — printf live over SWIO, no OLED variant exists).
+ *
+ * DIAGNOSTIC VARIANT (2027-01-02): the binary search is
+ * replaced by a fixed dose ladder ([SXD] lines) after the
+ * search reported "no clean flip" on every trial of every
+ * part benched, the plain 74HC04 included. The ladder reuses
+ * the search's probe sequence unchanged and fixes nothing —
+ * its rungs exist to show whether the dose moves the pin at
+ * all, and what the output does while it moves.
  * ==================================================================
  */
 
@@ -1763,33 +1771,41 @@ static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
 /* and the routine runs inside the scan's powered session under       */
 /* the same 30 s cap (checked between trials). The parameter          */
 /* arithmetic lives in schmitt_exp_model.py, alongside.               */
+/*                                                                    */
+/* DIAGNOSTIC VARIANT (2027-01-02): the search above is NOT what   */
+/* this build runs. Every benched part — the plain 74HC04         */
+/* included — failed both searches at the endpoint checks, so     */
+/* the mechanism itself is in question (the pull never moves the  */
+/* node / the flip is lost in the readback / the dose is far      */
+/* shorter than intended). schmitt_exp_run() therefore runs a     */
+/* fixed ladder of doses through the SAME exp_probe() sequence    */
+/* and prints the raw pin and output levels per rung ([SXD]): the */
+/* rungs discriminate the mechanism before anything is fixed.     */
 
-#define EXP_TRIALS   5
 #define EXP_DOSE_MAX 2048u /* SysTick cycles (~42.7 us): >= 13x the
                             * worst modelled flip dose (1.35 tau at
                             * tau = 2.4 us = 156 cycles) */
-#define EXP_DOSE_RES 2u    /* binary-search resolution, cycles */
 
-/* The reporting is deliberately terse ([SX] tag, one shared
- * note format): this section lives in the console build's
- * 16 K flash, and Claude's GCC accounting put the untrimmed
- * experiment ≈ 1.4 K over the limit — the measurement is the
- * experiment, the prose around it is what gives. Every data
- * field of the original format survives: per trial VT+,
- * VT-, both dose counts and the gap; the median and spread
- * over the clean trials; refusals in words. */
+/* The reporting is deliberately terse ([SXD] tag, one line per
+ * rung): direction, dose, the pin voltage read back after the
+ * release, the raw output level, and the flip verdict on
+ * exp_probe's 2500 mV rule. No summary statistics — with the
+ * search gone there is nothing to summarise, and the raw rungs
+ * are the evidence the next step gets decided on. */
 static void sx_note(const char *s)
 {
 	printf("[SX] %s\r\n", s);
 }
 
 static int exp_probe(int c_in, int c_out, int rising,
-                     uint32_t dose, int *mv_out)
+                     uint32_t dose, int *mv_out, int *out_mv_out)
 {
 	/* Reset to the start rail (strong drive, saturating:
 	 * 330 ohm x 40 pF = 13 ns against a 10 us pulse), dose
 	 * with the weak pull, release, then read the pin first
-	 * (the droop-critical value) and the output second. */
+	 * (the droop-critical value) and the output second.
+	 * The ladder also wants the raw output level, so it is
+	 * exported alongside the pin's. */
 	set_contact(c_in, rising ? CHMODE_DRIVE0 : CHMODE_DRIVE1);
 	Delay_Us(10);
 	set_contact(c_in, rising ? CHMODE_PULLUP : CHMODE_PULLDN);
@@ -1798,31 +1814,43 @@ static int exp_probe(int c_in, int c_out, int rising,
 	int mv = read_mv(c_in);
 	int out_mv = read_mv(c_out);
 	if (mv_out) *mv_out = mv;
+	if (out_mv_out) *out_mv_out = out_mv;
 	/* Both target gates invert: the output falls at VT+,
 	 * rises at VT-. */
 	return rising ? (out_mv < 2500) : (out_mv > 2500);
 }
 
-static int exp_search(int c_in, int c_out, int rising,
-                      uint32_t *dose_out, int *mv_out)
+/* The ladder: fixed doses instead of the search — 0, 128, 512
+ * and EXP_DOSE_MAX cycles, the maximum run 3x for stability —
+ * one [SXD] line per rung with the raw evidence (pin mV after
+ * the release, raw output mV, flip verdict). Dose 0 is the
+ * control: reset, no dose, release, read — the pin must sit at
+ * the reset rail and the output must NOT flip; if even that
+ * rung misbehaves, the fault is in the reset/read path, not in
+ * the dose. */
+static void exp_ladder(int c_in, int c_out, int rising)
 {
-	/* Endpoints first: dose 0 must not flip, dose MAX must. */
-	if (exp_probe(c_in, c_out, rising, 0, NULL)) return 0;
-	if (!exp_probe(c_in, c_out, rising, EXP_DOSE_MAX, NULL))
-		return 0;
-	uint32_t lo = 0, hi = EXP_DOSE_MAX;
-	while (hi - lo > EXP_DOSE_RES) {
-		uint32_t mid = lo + (hi - lo) / 2;
-		if (exp_probe(c_in, c_out, rising, mid, NULL))
-			hi = mid;
-		else
-			lo = mid;
+	static const uint32_t doses[] = { 0u, 128u, 512u, EXP_DOSE_MAX,
+	                                  EXP_DOSE_MAX, EXP_DOSE_MAX };
+	int rep = 0;
+	for (unsigned i = 0; i < sizeof(doses) / sizeof(doses[0]); i++) {
+		if (power_expired()) {
+			sx_note("aborted: power limit");
+			return;
+		}
+		iwdg_feed(); /* one ladder rung is progress */
+		int mv = 0, out_mv = 0;
+		int flip = exp_probe(c_in, c_out, rising, doses[i],
+		                     &mv, &out_mv);
+		char suf[8] = "";
+		if (doses[i] == EXP_DOSE_MAX) {
+			rep++;
+			snprintf(suf, sizeof(suf), " x%d", rep);
+		}
+		printf("[SXD] %s dose %lu%s pin %d mV out %d mV %s\r\n",
+		       rising ? "UP" : "DN", (unsigned long)doses[i],
+		       suf, mv, out_mv, flip ? "FLIP" : "noflip");
 	}
-	int mv = 0;
-	(void)exp_probe(c_in, c_out, rising, hi, &mv);
-	*dose_out = hi;
-	*mv_out = mv;
-	return 1;
 }
 
 static void schmitt_exp_run(const libentry_t *e)
@@ -1835,7 +1863,7 @@ static void schmitt_exp_run(const libentry_t *e)
 	} else {
 		return;
 	}
-	sx_note("Schmitt-split dosing (verdict unchanged)");
+	sx_note("dose-ladder diagnostic (verdict unchanged)");
 	if (fam_class != FAM_CMOS) {
 		sx_note("refused: not CMOS (TTL current swamps dose)");
 		return;
@@ -1847,44 +1875,13 @@ static void schmitt_exp_run(const libentry_t *e)
 		sx_note("skipped: gate not on master contacts");
 		return;
 	}
-	printf("[SX] gate in %d hold %d out %d, %d trials\r\n",
-	       pin_in, pin_hold, pin_out, EXP_TRIALS);
+	printf("[SXD] ladder gate in %d hold %d out %d\r\n",
+	       pin_in, pin_hold, pin_out);
 	if (pin_hold) set_contact(c_hold, CHMODE_DRIVE1);
-	int gaps[EXP_TRIALS], nt = 0;
-	for (int t = 0; t < EXP_TRIALS; t++) {
-		if (power_expired()) {
-			sx_note("aborted: power limit");
-			break;
-		}
-		uint32_t d_up = 0, d_dn = 0;
-		int mv_up = 0, mv_dn = 0;
-		int ok_up = exp_search(c_in, c_out, 1, &d_up, &mv_up);
-		int ok_dn = exp_search(c_in, c_out, 0, &d_dn, &mv_dn);
-		if (!ok_up || !ok_dn) {
-			printf("[SX] T%d: no clean flip (up %s dn %s)\r\n",
-			       t + 1, ok_up ? "ok" : "FAILED",
-			       ok_dn ? "ok" : "FAILED");
-			continue;
-		}
-		gaps[nt++] = mv_up - mv_dn;
-		printf("[SX] T%d: VT+ %d VT- %d gap %d mV (dose %lu/%lu)\r\n",
-		       t + 1, mv_up, mv_dn, mv_up - mv_dn,
-		       (unsigned long)d_up, (unsigned long)d_dn);
-	}
+	exp_ladder(c_in, c_out, 1);
+	exp_ladder(c_in, c_out, 0);
 	set_contact(c_in, CHMODE_HIZ);
 	if (pin_hold) set_contact(c_hold, CHMODE_HIZ);
-	if (nt) {
-		/* median + spread of the gap over the clean trials */
-		for (int i = 0; i < nt; i++)
-			for (int j = i + 1; j < nt; j++)
-				if (gaps[j] < gaps[i]) {
-					int tmp = gaps[i];
-					gaps[i] = gaps[j];
-					gaps[j] = tmp;
-				}
-		printf("[SX] median gap %d mV (spread %d, %d trials)\r\n",
-		       gaps[nt / 2], gaps[nt - 1] - gaps[0], nt);
-	}
 }
 static void stage4_identify(const powermap_t *m, int span,
                             const uint8_t *pin_class)
@@ -2289,6 +2286,7 @@ int main(void)
 	int boot_power_ok = 1; /* cleared if the slave's VCC gates
 	                        * cannot be confirmed OFF at boot */
 	printf("\r\n[BOOT] Master ready.\r\n");
+	printf("[BOOT] DIAGNOSTIC build: [SXD] dose ladder, no search.\r\n");
 	frame_t f;
 	if (!bus_cmd(CMD_PING, NULL, 0, &f) || f.len < 1 ||
 	    f.payload[0] != BUS_ACK)
