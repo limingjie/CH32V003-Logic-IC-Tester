@@ -686,8 +686,6 @@ static void power_off(void)
 	}
 	gate_gnd_set(pwr_map->gnd, 0);
 	pwr_active = 0;
-	printf("  Power off: VCC %d OFF, GND %d OFF.\r\n",
-	       pwr_map->vcc, pwr_map->gnd);
 }
 
 /*
@@ -704,13 +702,10 @@ static int power_on(const powermap_t *m)
 	gate_gnd_set(m->gnd, 1); /* GND first, every map (§6) */
 	pwr_active = 1;
 	Delay_Ms(1);             /* §6 settle */
-	printf("  GND %d ON (%s).\r\n", m->gnd, gate_src_gnd(m));
 	if (!gates_set_vcc(m, 1)) {
 		power_abort("BUS ERR - VCC gate unconfirmed at power-on");
 		return 0;
 	}
-	printf("  VCC %d ON (%s) confirmed.\r\n",
-	       m->vcc, gate_src_vcc(m));
 	return 1;
 }
 
@@ -859,23 +854,16 @@ static void stage2_family(const powermap_t *m, int span,
 			power_abort("BUS ERR - no slave reply (release test)");
 			return;
 		}
-		const char *band;
 		if (mv >= RELEASE_LS_MV && mv <= RELEASE_LS_MAX_MV) {
 			ls++;
-			band = "TTL-type input";
 		} else if (mv > RELEASE_LS_MAX_MV) {
-			band = "driven HIGH - output-like";
 			/* Not a family vote (the pin is not an
 			 * input at all), but the fact is Stage-4
 			 * evidence: record it in rel_out_mask. */
 			rel_out_mask |= (uint16_t)(1u << (pin - 1));
 		} else {
 			cmos++;
-			band = "CMOS-class input";
 		}
-		(void)band; /* read only by the console line below */
-		printf("  PIN %2d : %d.%02d V at ~3 us -> %s\r\n",
-		       pin, mv / 1000, (mv % 1000) / 10, band);
 		iwdg_feed(); /* one release test is one progress unit */
 		if (power_expired()) {
 			printf("  Power limit %d s - power off.\r\n",
@@ -963,11 +951,10 @@ static int med3(int a, int b, int c)
  * capacitor carryover is the known suspect — can no longer
  * flip a pin on its own (the 74HC14 bench miss: one output pin
  * of an otherwise clean run classified INPUT on one probe).
- * In the console build, any non-unanimous round set is logged
- * with its counts, so the next bench run shows whether a miss
- * was noise (rounds disagree) or systematic (all rounds
- * wrong). Returns 0 on success, -1 on bus fault; the median
- * probe voltages go to *med_v0 / *med_v1 for the console line.
+ * Returns 0 on success, -1 on bus fault; the median probe
+ * voltages go to *med_v0 / *med_v1 (the per-pin console lines
+ * that reported them were trimmed in the flash fit pass; the
+ * classification result line carries the outcome).
  */
 static int fight_verdict(int contact, int pin,
                          int *holds_high, int *holds_low,
@@ -987,11 +974,9 @@ static int fight_verdict(int contact, int pin,
 	*holds_low = nl >= 2;
 	*med_v0 = med3(v0[0], v0[1], v0[2]);
 	*med_v1 = med3(v1[0], v1[1], v1[2]);
-#ifdef DEBUG
-	if ((nh != 0 && nh != 3) || (nl != 0 && nl != 3))
-		printf("  PIN %2d : rounds disagree H %d/3 L %d/3.\r\n",
-		       pin, nh, nl);
-#endif
+	(void)pin; /* the per-pin console detail lines were
+	            * trimmed for flash (fit pass); the verdicts
+	            * and their medians still reach the callers */
 	return 0;
 }
 
@@ -1011,14 +996,10 @@ static void stage3_classify(const powermap_t *m, int span,
 #endif
 		if (c == m->vcc) {
 			pin_class[pin] = PINCLS_POWER;
-			printf("  PIN %2d : %s       power switch %s\r\n", pin,
-			       "VCC", gate_ref_vcc(m));
 			continue;
 		}
 		if (c == m->gnd) {
 			pin_class[pin] = PINCLS_POWER;
-			printf("  PIN %2d : %s       power switch %s\r\n", pin,
-			       "GND", gate_ref_gnd(m));
 			continue;
 		}
 		/* The fight verdict (3 rounds, majority, per
@@ -1026,7 +1007,7 @@ static void stage3_classify(const powermap_t *m, int span,
 		 * the pull-down is driving HIGH; holding it BELOW
 		 * 0.8 V against the pull-up is driving LOW. */
 		int hh, hl, mv0, mv1;
-		(void)mv0; /* read only by the console lines below */
+		(void)mv0; /* per-pin console detail trimmed (fit pass) */
 		(void)mv1;
 		if (fight_verdict(c, pin, &hh, &hl, &mv0, &mv1) != 0) {
 			power_abort("BUS ERR - no slave reply (classification)");
@@ -1037,11 +1018,6 @@ static void stage3_classify(const powermap_t *m, int span,
 		if (hh || hl) {
 			(*n_out)++;
 			pin_class[pin] = PINCLS_OUTPUT;
-			printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) vs pull-%s%s\r\n",
-			       pin, hh ? "HIGH" : "LOW",
-			       hh ? mv0 / 1000 : mv1 / 1000,
-			       hh ? (mv0 % 1000) / 10 : (mv1 % 1000) / 10,
-			       hh ? "down" : "up", "");
 			continue;
 		}
 		/* No drive-back on either probe: the pin follows the
@@ -1055,10 +1031,8 @@ static void stage3_classify(const powermap_t *m, int span,
 		if (populated[c]) {
 			(*n_in)++;
 			pin_class[pin] = PINCLS_INPUT;
-			printf("  PIN %2d : INPUT     follows pull\r\n", pin);
 		} else {
 			pin_class[pin] = PINCLS_NC;
-			printf("  PIN %2d : NC/TRI-ST, follows pull\r\n", pin);
 		}
 		if (power_expired()) {
 			printf("  Power limit %d s - power off.\r\n",
@@ -1092,7 +1066,9 @@ static void stage3_classify(const powermap_t *m, int span,
 	 * mixed per-pin levels: 47, 156, 266) stay INPUT and are
 	 * still carried by the Stage-4 tri-state rule. */
 	if (pwr_active && *n_in > 0) {
+#ifndef DEBUG
 		int rp_done = 0; /* re-probe verdicts so far (progress) */
+#endif
 		for (int lvl = 0; lvl <= 1 && pwr_active; lvl++) {
 			int grouped = 0;
 			for (int pin = 1; pin <= span; pin++) {
@@ -1114,7 +1090,7 @@ static void stage3_classify(const powermap_t *m, int span,
 				int c = pin_to_contact_m(m, pin);
 				int was = pin_class[pin];
 				int hh, hl, mv0, mv1;
-				(void)mv0; /* read only by the console line below */
+				(void)mv0; /* per-pin console detail trimmed */
 				(void)mv1;
 				if (fight_verdict(c, pin, &hh, &hl, &mv0, &mv1) != 0) {
 					power_abort("BUS ERR - no slave reply (classification)");
@@ -1129,12 +1105,6 @@ static void stage3_classify(const powermap_t *m, int span,
 					if (was == PINCLS_INPUT) (*n_in)--;
 					(*n_out)++;
 					pin_class[pin] = PINCLS_OUTPUT;
-					printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) vs pull-%s%s\r\n",
-					       pin, hh ? "HIGH" : "LOW",
-					       hh ? mv0 / 1000 : mv1 / 1000,
-					       hh ? (mv0 % 1000) / 10 : (mv1 % 1000) / 10,
-					       hh ? "down" : "up",
-					       lvl ? " (re-probe HIGH)" : " (re-probe LOW)");
 				} else if (was == PINCLS_INPUT) {
 					/* Still an input: restore its group
 					 * drive (the probe left it Hi-Z) so
@@ -1826,6 +1796,7 @@ static int s4_pattern_match(const libentry_t *e)
  * the DUT pin, so nothing in this build can confirm HC
  * over CD4000 — a single-number CMOS match stays
  * class-hedged, never a bare 74HC number. */
+#ifdef DEBUG
 static void s4_name_core(const libentry_t *e, char *buf, unsigned n)
 {
 	if (fam_class == FAM_LS) {
@@ -1922,6 +1893,12 @@ static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
 			snprintf(buf, n, "%s (family indet.)", core);
 	}
 }
+#endif /* DEBUG: the console name generator lives only in the
+        * console build. In the product build the composed name's
+        * only readers are printf calls, which compile away, and
+        * the OLED rows are generated independently by
+        * ui_screen_v4() from the same facts — so the generator
+        * itself is compiled out there too. */
 
 static void stage4_identify(const powermap_t *m, int span,
                             const uint8_t *pin_class)
@@ -1964,7 +1941,6 @@ static void stage4_identify(const powermap_t *m, int span,
 			printf("  Candidate %u: fetch failed.\r\n", i);
 			continue;
 		}
-		printf("  Candidate: %s...\r\n", e->label);
 		int r = s4_run_entry(e);
 		if (bus_fault) {
 			power_abort("BUS ERR - no slave reply (Stage 4)");
@@ -1984,8 +1960,10 @@ static void stage4_identify(const powermap_t *m, int span,
 				               "BUS ERR - VCC lost in Stage 4; ID discarded");
 				return;
 			}
+#ifdef DEBUG
 			char name[128];
 			s4_compose_name(e, name, sizeof(name));
+#endif
 #ifndef DEBUG
 			/* Result screen v4: ui_screen_v4 builds the
 			 * OLED name rows and the function row from
@@ -2023,7 +2001,6 @@ static void stage4_identify(const powermap_t *m, int span,
 			identified = 1;
 			break;
 		}
-		printf("    -> no match.\r\n");
 	}
 	if (!pwr_active) return;
 	/* CD4046B possible match. The 4046 has no library entry

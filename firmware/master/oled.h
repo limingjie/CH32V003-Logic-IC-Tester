@@ -666,11 +666,26 @@ typedef struct {
 	const char *twin_s; /* same-series second number, or NULL */
 } ui_facts_t;
 
+/* Hand substring search for ui_replace_all(): the library
+ * strstr costs ~800 B of newlib in the product link, for this
+ * one small job. Same contract as strstr for our uses (needle
+ * never empty here): first match in h, or NULL. */
+static char *ui_strstr(char *h, const char *n)
+{
+	if (!*n) return h;
+	for (; *h; h++) {
+		const char *a = h, *b = n;
+		while (*a && *b && *a == *b) { a++; b++; }
+		if (!*b) return h;
+	}
+	return NULL;
+}
+
 static void ui_replace_all(char *s, const char *from, const char *to)
 {
 	size_t fl = strlen(from), tl = strlen(to);
 	char *p = s;
-	while ((p = strstr(p, from)) != NULL) {
+	while ((p = ui_strstr(p, from)) != NULL) {
 		memmove(p + tl, p + fl, strlen(p + fl) + 1);
 		memcpy(p, to, tl);
 		p += tl;

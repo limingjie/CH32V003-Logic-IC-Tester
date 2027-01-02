@@ -9,6 +9,13 @@ CH32FUN:=../../ch32fun
 
 EXTRA_CFLAGS+=-I../common
 
+# Flash fit (Claude's recipe, 2027-01-01): millicode prologues
+# and the points-to-analysis IPA pass. Master only - the slave
+# Makefile is untouched. NOTE: these change code generation
+# throughout the master; the bus timing and the OLED path need
+# a re-bench before this build is trusted on hardware.
+EXTRA_CFLAGS+=-msave-restore -fipa-pta
+
 # One binary (main), one definition selecting the build:
 #   make          OLED product build — OLED code in, console
 #                 printf discarded (the product has no console)
