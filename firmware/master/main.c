@@ -2338,9 +2338,11 @@ static void analyze_and_report(void)
 		 * reseating it on its pin-1 mark lands it on the
 		 * rotated map. Each pair is unique to its family and
 		 * no map matches in this seat, so the hint is a
-		 * statement, not a guess. (A GND-only form of this
-		 * hint is a separate, undecided question — not
-		 * implemented.) */
+		 * statement, not a guess. The both-nodes rule is
+		 * the settled form, permanently (owner decision,
+		 * 2027-01-02): a GND-only variant was declined,
+		 * so an LS mis-seat — which shows no VCC node —
+		 * falls through to the P1 ending by design. */
 		int reseat = 0;
 		if (span == 14 && vcc_node == 4 && gnd_node == 13)
 			reseat = 7;
