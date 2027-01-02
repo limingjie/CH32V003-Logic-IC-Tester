@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-sim_detection.py — host-side mirror of the POC master's Stage 0/1
-analysis (firmware/poc/master/main.c), fed with synthetic clamp
+sim_detection.py — host-side mirror of the master's Stage 0/1
+analysis (firmware/master/main.c), fed with synthetic clamp
 matrices. Run: python3 sim_detection.py
 
 Physics model used to synthesise the matrices (FIRMWARE-PLAN §7,

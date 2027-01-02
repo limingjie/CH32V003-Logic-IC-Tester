@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gen_library.py — pack tools/library_def.py into C tables.
 
-Run from firmware/poc:  python3 tools/gen_library.py
+Run from firmware:  python3 tools/gen_library.py
 
 Step encoding "PK1" (unchanged since Phase 1):
 
@@ -520,9 +520,9 @@ def master_data_size(residency):
 
 
 def main():
-    poc = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-    main_c = os.path.join(poc, "master", "main.c")
-    slave_h = os.path.join(poc, "common", "library_slave.h")
+    fw = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    main_c = os.path.join(fw, "master", "main.c")
+    slave_h = os.path.join(fw, "common", "library_slave.h")
 
     # ---- residency -----------------------------------------------
     # Pass 1 (forced): MASTER_KEEP, plus any entry that cannot be
@@ -681,7 +681,7 @@ def main():
     L.append(" * Source: tools/library_def.py, packed by tools/gen_library.py")
     L.append(" * (format PK1 + tuple index + PK3 slave store: see")
     L.append(" * gen_library.py). Regenerate with:")
-    L.append(" *   (cd firmware/poc && python3 tools/gen_library.py) */")
+    L.append(" *   (cd firmware && python3 tools/gen_library.py) */")
     L.append(f"#define NLIB {len(P)}")
     L.append(f"#define S4_NRES {n_res}")
     L.append("static const uint32_t S4_DICT[] = {")

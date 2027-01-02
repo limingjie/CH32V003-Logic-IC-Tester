@@ -11,7 +11,7 @@
 #define CHANNELS_H
 
 #include "ch32fun.h"
-#include "pinmap_poc.h"
+#include "pinmap.h"
 #include "bus.h" /* CHMODE_* */
 
 /* Set OUTDR before switching mode so a driven pin never glitches. */

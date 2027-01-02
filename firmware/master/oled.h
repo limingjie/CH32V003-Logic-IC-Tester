@@ -1,5 +1,5 @@
 /*
- * oled.h — OLED screens for the POC master (Phase 3).
+ * oled.h — OLED screens for the master.
  *
  * Included by main.c only in the product build: the DEBUG
  * build (`make DEBUG=1` — the Makefile's one definition)

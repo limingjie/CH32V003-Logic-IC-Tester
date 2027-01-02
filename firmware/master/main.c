@@ -1,10 +1,10 @@
 /*
- * main.c — Lite-16 POC MASTER (U1, CH32V003F4P6).
+ * main.c — Lite-16 MASTER (U1, CH32V003F4P6).
  *
  * The identification funnel (FIRMWARE-PLAN §7): Stage 0 + Stage 1
  * unpowered (pairwise diode scan over all 16 socket contacts, then
- * a power-map match against the built-in table), and — since the
- * powered POC extension — Stages 2 + 3 powered through the six
+ * a power-map match against the built-in table), and Stages 2 + 3
+ * powered through the six
  * MOSFET channels of the 6-gate design (VCC contacts T1/T4 on the
  * slave, B1 here; GND contacts B8/B7/B4 here): the §7 fight-probe
  * classification, then the §7 family-signature release test on
@@ -31,7 +31,7 @@
  * Console: the report goes out through ch32fun's SWIO debug
  * printf (FUNCONF_USE_DEBUGPRINTF) on this chip's PD1, carried by
  * the WCH-LinkE and read on the host with `minichlink -T`. There
- * is no UART anywhere in this POC. The data flow is the owner's
+ * is no UART anywhere in this design. The data flow is the owner's
  * relay model: the master dispatches tasks over the PC6 bus, the
  * slave replies with status/data, and the master relays
  * everything to SWIO. The slave never prints.
@@ -39,7 +39,7 @@
 #include "ch32fun.h"
 #include <stdint.h>
 #include <string.h>
-#include "pinmap_poc.h"
+#include "pinmap.h"
 #include "bus.h"
 #include "channels.h"
 #ifndef DEBUG
@@ -112,7 +112,7 @@ static void set_contact(int contact, uint8_t mode)
 		return;
 	}
 	for (int i = 0; i < NCHAN; i++) {
-		if (POC_SLAVE_CONTACTS[i] == contact) {
+		if (SLAVE_CONTACTS[i] == contact) {
 			if (shadow_remote[i] != mode) {
 				shadow_remote[i] = mode;
 				if (!remote_setch()) bus_fault = 1;
@@ -132,7 +132,7 @@ static uint16_t read_contact(int contact)
 		return 0;
 	}
 	for (int i = 0; i < NCHAN; i++) {
-		if (POC_SLAVE_CONTACTS[i] == contact)
+		if (SLAVE_CONTACTS[i] == contact)
 			return (uint16_t)(f.payload[2 * i] | (f.payload[2 * i + 1] << 8));
 	}
 	return 0;
@@ -356,7 +356,7 @@ static int contact_to_pin_m(const powermap_t *m, int contact)
 }
 
 /* ------------------------------------------------------------------ */
-/* Powered stages (Stage 2 + Stage 3) — POC extension.                 */
+/* Powered stages (Stage 2 + Stage 3).                                */
 /*                                                                     */
 /* All six of the design's MOSFETs are fitted in this build          */
 /* (pinmap-v4.csv, 6-gate design):                                     */
@@ -373,7 +373,7 @@ static int contact_to_pin_m(const powermap_t *m, int contact)
 /*   Q3  GND -> contact 4 (B4),  CJ2302, gate = MASTER PC5 (active     */
 /*       HIGH, pull-down = OFF).                                       */
 /* None of the gate pins is a DUT channel on its chip                */
-/* (pinmap_poc.h), so gate pins never collide with the channel         */
+/* (pinmap.h), so gate pins never collide with the channel         */
 /* tables. F1 (PTC) is in the 5 V feed. Every contact is               */
 /* single-role, so no gate combination can short the rail.             */
 /*                                                                     */
@@ -504,7 +504,7 @@ static int gates_set_vcc(const powermap_t *m, int on)
 }
 
 /*
- * Fault removal (plan §6 bus-error rule, POC form): channels
+ * Fault removal (plan §6 bus-error rule, as implemented): channels
  * Hi-Z at once; the master's GND gate STAYS ON while VCC-off is
  * retried for up to 1 s — the slave's protocol watchdog drops
  * its gate within 500 ms of its last valid frame regardless —
@@ -589,7 +589,7 @@ static int release_test_mv(int contact)
 	if (li >= 0)
 		return (int)((uint32_t)chan_release_test(li) * 5000u / 1023u);
 	for (int i = 0; i < NCHAN; i++) {
-		if (POC_SLAVE_CONTACTS[i] == contact) {
+		if (SLAVE_CONTACTS[i] == contact) {
 			uint8_t idx = (uint8_t)i;
 			frame_t f;
 			if (!bus_cmd(CMD_RELTEST, &idx, 1, &f) || f.len < 2) {
@@ -644,7 +644,7 @@ static void stage2_census(const powermap_t *m, int span)
 	 * detects a near-dead short pulling the delivered rail
 	 * down — that is ALL it detects; it is not current
 	 * protection (the PTC and the 330 ohm channels are). The
-	 * 4.0 V / 0.5 V bounds are POC guard values: the plan
+	 * 4.0 V / 0.5 V bounds are this build's guard values: the plan
 	 * specifies the check, not the numbers. */
 	int vcc_mv = read_mv(m->vcc);
 	int gnd_mv = read_mv(m->gnd);
@@ -764,12 +764,12 @@ static void stage2_family(const powermap_t *m, int span,
                              * settle against the weak pull; the
                              * Stage-0 bench lesson was that generous
                              * settle never changed a verdict's kind,
-                             * so the POC waits 200 us. The thresholds
+                             * so this build waits 200 us. The thresholds
                              * above are the plan's, unchanged. */
 
 /* Release the pin, pull it TOWARD the value about to be driven,
- * wait, ADC-read (plan §7 Stage 3). Returns millivolts. The POC
- * never actually drives the pin — the probe IS the test.
+ * wait, ADC-read (plan §7 Stage 3). Returns millivolts. The pin
+ * is never actually driven — the probe IS the test.
  * The first conversion after the channel switch is DISCARDED:
  * the ADC sampling capacitor arrives holding the previous
  * channel's voltage, and on a weakly pulled node one conversion
@@ -912,7 +912,7 @@ static void stage3_classify(const powermap_t *m, int span,
 	 * enabled, so a 74HC125 classifies every output INPUT (or
 	 * NC) above and no library entry matches — the bench hole
 	 * of 2027-01-01 (the probe's idle state is unchanged since
-	 * the powered POC was built; the part was simply never
+	 * the powered stages were built; the part was simply never
 	 * benched). Re-probe the follows-pulls pins (INPUT and NC)
 	 * with the INPUT-classified pins driven LOW as a group,
 	 * then HIGH as a group. Every tri-state part in the library
@@ -1120,7 +1120,7 @@ typedef struct {
  * Source: tools/library_def.py, packed by tools/gen_library.py
  * (format PK1 + tuple index + PK3 slave store: see
  * gen_library.py). Regenerate with:
- *   (cd firmware/poc && python3 tools/gen_library.py) */
+ *   (cd firmware && python3 tools/gen_library.py) */
 #define NLIB 143
 #define S4_NRES 5
 static const uint32_t S4_DICT[] = {
@@ -1852,7 +1852,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 			}
 		}
 	}
-	printf("[SCAN] POC ends at Stage 4 (all 6 power gates fitted).\r\n");
+	printf("[SCAN] ends at Stage 4 (all 6 power gates fitted).\r\n");
 }
 
 /*

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-sim_stage4.py — host-side mirror of the POC master's Stage 4
-(firmware/poc/master/main.c): the pattern matcher, the step engine
+sim_stage4.py — host-side mirror of the master's Stage 4
+(firmware/master/main.c): the pattern matcher, the step engine
 (SET / PULSE_N / EXPECT / EXPECT_Z / COUNT) and the name composer,
 run against faithful pin-level models of the parts.
 

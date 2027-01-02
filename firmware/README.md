@@ -1,7 +1,7 @@
-# Lite-16 POC firmware — unpowered detection + powered identification (Stages 0–4)
+# Lite-16 firmware — unpowered detection + powered identification (Stages 0–4)
 
-A breadboard proof-of-concept for the Lite-16 logic IC tester:
-the identification funnel of FIRMWARE-PLAN §7. Two CH32V003F4P6,
+The Lite-16 logic IC tester's firmware: the identification
+funnel of FIRMWARE-PLAN §7, running on the breadboard rig. Two CH32V003F4P6,
 sixteen 330 Ω channels, one button, six MOSFET power switches,
 and a report the master prints over SWIO.
 
@@ -112,14 +112,14 @@ and a report the master prints over SWIO.
 ## What this is / is not
 
 **Is:** Stages 0–4 of the funnel on a breadboard, with the
-plan's power-sequencing and fault rules implemented in POC form.
+plan's power-sequencing and fault rules implemented.
 The master's default build is the OLED product build (Phase 3,
 below); the SWIO console build is the same source with
 `DEBUG=1`.
 
 **Is not:** the tester. The Stage-4 library holds 143 entries
 covering 159 part numbers — catalogue-complete for every map
-the hardware can serve (see `../../docs/catalogue-audit.md`) —
+the hardware can serve (see `../docs/catalogue-audit.md`) —
 and all **6** power MOSFETs of the final design are fitted, so
 every map in the table (standard, CD4049/4050, DIP-8, both
 rotated seats) is powered, not just matched. The servable-map
@@ -145,7 +145,7 @@ HC over CD4000.
 ## Fitted power hardware (this build)
 
 All six MOSFET channels of the final design, per
-`../../hardware/pinmap-v4.csv`, plus the F1 PTC in the 5 V feed:
+`../hardware/pinmap-v4.csv`, plus the F1 PTC in the 5 V feed:
 
 | Switch | Rail → contact | Device | Gate pin | Default |
 |---|---|---|---|---|
@@ -158,7 +158,7 @@ All six MOSFET channels of the final design, per
 
 Q1, Q2 and Q3 (with their 100 kΩ pulls) are the new fits of the
 6-gate build; Q9, Q6 and Q5 were fitted from the start. None of
-the gate pins is a DUT channel in the POC pinmap
+the gate pins is a DUT channel in the pinmap
 (the channel tables use PD4, PD3, PD5, PD2, PD6, PA1, PA2, PC4
 on each chip), so gates and channels never collide. Every
 contact is single-role, so no gate combination can short the
@@ -216,14 +216,14 @@ the master's VCC gate and three GND gates are local.
   main-loop pass; if the slave firmware itself hangs with a
   VCC gate on — the hole the protocol watchdog cannot cover —
   the IWDG resets it and the gates' pull-ups drop the gates.
-  The master carries no IWDG in this POC: a hung master leaves
+  The master carries no IWDG in this build: a hung master leaves
   only GND on, a safe state once the slave's protections drop
   VCC, and its long Stage-0 scan makes loop feeding invasive —
   so the master IWDG remains a full-design item.
 
 ## Wiring
 
-The POC wiring diagram (`../../hardware/poc-wiring.svg`) plus
+The bench wiring diagram (`../hardware/bench-wiring.svg`) plus
 the six MOSFET channels above. The short version:
 
 - U1 (master) channels → contacts 1–8, U2 (slave) channels →
@@ -245,7 +245,7 @@ the six MOSFET channels above. The short version:
   The data flow is a strict relay: the master dispatches tasks
   over the PC6 bus, the slave replies with status/data, and the
   master relays everything to SWIO. The slave never prints.
-- There is **no UART in this POC**: PC7 is unconnected, PC6 is
+- There is **no UART in this build**: PC7 is unconnected, PC6 is
   the inter-chip bus only.
 - Both chips: VDD (pin 9) → 5 V, VSS (pin 7) → GND, 100 nF each,
   PD7/NRST unconnected.
@@ -274,7 +274,7 @@ printf at all in this build
 (the calls are macro-discarded, so the debug strings are never
 linked), and the plan's screens on an SSD1306/SSD1315 128×64
 module wired to U1 PC1 (SDA) / PC2 (SCL) — the plan's pins,
-unused by the POC rig, so there is no conflict. The build is
+unused by the bench rig, so there is no conflict. The build is
 **bench-proven** (2027-01-01: works as well as the debug
 console). Screens: a boot splash that lists what the tester
 can test (families, DIP-14/16, the library size — no wiring
@@ -350,7 +350,7 @@ A standard-map part (this example is the reference 74HC132)
 now runs through the powered stages:
 
 ```
-[BOOT] Master ready. CH32V003 @ 48 MHz, POC Stages 0-4 (3 gates).
+[BOOT] Master ready: CH32V003 @ 48 MHz.
 [BOOT] Slave check ... PING -> ACK
 [BOOT] Slave ready.
 [BOOT] Slave status via POLL: channels safe, button released.
@@ -391,7 +391,7 @@ now runs through the powered stages:
   Identified: 74HC-class 00 / 132 (NAND; Schmitt split not available).
 [SCAN] Result: 8 inputs, 4 outputs, power map "Standard DIP-14".
   Power off: VCC 16 OFF (confirmed), GND 7 OFF.
-[SCAN] POC ends at Stage 4 (all 6 power gates fitted).
+[SCAN] ends at Stage 4 (all 6 power gates fitted).
 ```
 
 Every map in the current table is servable, so the refusal
@@ -460,7 +460,7 @@ the plan §7 procedures and are bench-verified instead.)
 ```
 common/bus.h         §5 bus protocol: frames, CRC-8, soft-UART on PC6;
                      SET_GATES / RELTEST / gate status bit included
-common/pinmap_poc.h  channel tables (SLAVE_BUILD selects the half)
+common/pinmap.h      channel tables (SLAVE_BUILD selects the half)
 common/channels.h    channel mode application + ADC/level reads
                      + the §7 release test (chan_release_test)
 master/main.c        scan, analysis, power sequencing, Stages 2/3

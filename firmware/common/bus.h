@@ -1,5 +1,5 @@
 /*
- * bus.h — Lite-16 inter-chip bus, POC edition (FIRMWARE-PLAN §5).
+ * bus.h — Lite-16 inter-chip bus (FIRMWARE-PLAN §5).
  *
  * ONE half-duplex software UART on PC6 of both chips, 57600 8N1 at
  * 48 MHz (833 SysTick cycles/bit). U1 is master and the only

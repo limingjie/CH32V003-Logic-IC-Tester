@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""POC wiring diagram v3: Lite-16 unpowered pin detection only.
+"""Bench wiring diagram v3: Lite-16 unpowered pin detection only.
 2x CH32V003F4P6, 16x 330R channels, bus wire, button, debug UART.
-No MOSFETs, no OLED. Emits poc-wiring.svg."""
+No MOSFETs, no OLED. Emits bench-wiring.svg."""
 import html
 
 W, H = 1680, 1380
@@ -35,7 +35,7 @@ def gnd(x, y):
     for i, wdt in enumerate((26, 16, 6)):
         line(x - wdt / 2, y + 16 + i * 7, x + wdt / 2, y + 16 + i * 7, 2.2)
 
-txt(40, 48, "POC wiring — unpowered pin detection only (no MOSFETs, no OLED)", "t")
+txt(40, 48, "Bench wiring — unpowered pin detection only (no MOSFETs, no OLED)", "t")
 txt(40, 76, "2× CH32V003F4P6 · 16 channels via 330 Ω · bus on PC6 · button on U2 PC1 · master prints over SWIO via the WCH-LinkE", "n", fill="#444")
 
 order = [("PD4", "A7"), ("PD3", "A4"), ("PD5", "A5"), ("PD2", "A3"),
@@ -127,7 +127,7 @@ box(jx, jy, 520, 230, "#eef5ee")
 txt(jx + 260, jy + 28, "WCH-LinkE", "h", "middle")
 rows = [
     ("LinkE SWIO", "-> MASTER PD1 (flash master + print stream)"),
-    ("LinkE 5V/GND", "-> board 5 V rail and GND (powers the POC)"),
+    ("LinkE 5V/GND", "-> board 5 V rail and GND (powers the rig)"),
 ]
 for i, (a, b) in enumerate(rows):
     yy = jy + 62 + i * 32
@@ -140,10 +140,10 @@ txt(jx + 18, jy + 62 + 2 * 32 + 78, "Flashing the slave: move SWIO to the slave'
 txt(jx + 18, jy + 62 + 2 * 32 + 98, "move it back to the master. Slave PD1 is unconnected at runtime.", "sm")
 
 txt(40, 1265, "Power: both chips VDD (pin 9) -> 5 V, VSS (pin 7) -> GND, 100 nF across each. PD7/NRST: leave unconnected.", "n")
-txt(40, 1310, "Not fitted in this POC: the 6 power MOSFETs + gate resistors, the OLED (U1 PC1/PC2 unconnected), and all gate outputs", "sm", fill="#555")
+txt(40, 1310, "Not shown on this sheet: the 6 power MOSFETs + gate resistors, the OLED (U1 PC1/PC2 unconnected), and all gate outputs", "sm", fill="#555")
 txt(40, 1332, "(U1 PC0/PC3/PC5/PD0, U2 PC0/PC2/PC3/PC5/PD0) stay unconnected. The PTC may sit in the 5 V feed if you want it.", "sm", fill="#555")
-txt(40, 1354, "POC detects, unpowered only: GND pin, VCC pin, NC pins, diode fingerprint. Input/output needs the powered stage — later.", "sm", fill="#555")
+txt(40, 1354, "Detects, unpowered only: GND pin, VCC pin, NC pins, diode fingerprint. Input/output needs the powered stages.", "sm", fill="#555")
 
 s.append('</svg>')
-open("/home/hatch/workspace/logic-tester/hardware/poc-wiring.svg", "w").write("\n".join(s))
+open("/home/hatch/workspace/logic-tester/hardware/bench-wiring.svg", "w").write("\n".join(s))
 print("written")

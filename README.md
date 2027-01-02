@@ -43,8 +43,8 @@ Breadboard prototype, validated on hardware: Stages 0–4 all run, and the refer
 
 ## Repository layout
 
-- `hardware/` — the Lite-16 schematic of record (hand-drawn SVG + generator), POC wiring diagram, pin map
-- `firmware/poc/` — master/slave firmware, the library generator and host simulators (see its README for build and flash instructions)
+- `hardware/` — the Lite-16 schematic of record (hand-drawn SVG + generator), bench wiring diagram, pin map
+- `firmware/` — master/slave firmware, the library generator and host simulators (see its README for build and flash instructions)
 - `ch32fun/` — the vendored minimized ch32fun, copied verbatim from CH32V003-Segment-LCD
 - `docs/` — Phase 0 electrical verification, and the full catalogue audit (every DIP ≤16 part in the three families, classified, with the storage math for the complete set)
 

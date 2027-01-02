@@ -1,5 +1,5 @@
 /*
- * slave.c — Lite-16 POC SLAVE (U2, CH32V003F4P6).
+ * slave.c — Lite-16 SLAVE (U2, CH32V003F4P6).
  *
  * A dumb pin executor for socket contacts 16..9 plus the UI button
  * on PC1. It speaks the §5 bus protocol on PC6: PING, POLL (button
@@ -43,7 +43,7 @@
 #include "ch32fun.h"
 #include <stdint.h>
 #include <string.h>
-#include "pinmap_poc.h"
+#include "pinmap.h"
 #include "bus.h"
 #include "channels.h"
 #include "library_slave.h" /* GENERATED slave-resident library

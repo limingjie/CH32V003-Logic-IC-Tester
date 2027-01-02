@@ -1,5 +1,5 @@
 /*
- * pinmap_poc.h — POC channel tables (Lite-16 unpowered detection).
+ * pinmap.h — Lite-16 channel tables.
  *
  * One table per chip, in the fan-out order settled for Lite-16
  * (ADC channels A7,A4,A5,A3,A6,A1,A0,A2). SLAVE_BUILD selects U2's
@@ -9,8 +9,8 @@
  *   U1 MASTER: contacts 1..8   (left column,  B1..B8)
  *   U2 SLAVE : contacts 16..9  (right column, T1..T8)
  */
-#ifndef PINMAP_POC_H
-#define PINMAP_POC_H
+#ifndef PINMAP_H
+#define PINMAP_H
 
 #include <stdint.h>
 #include "ch32fun.h"
@@ -24,9 +24,9 @@ typedef struct {
 #define NCHAN 8
 
 /* Contact served by channel index i, per chip (fan-out order).
- * The master uses POC_SLAVE_CONTACTS to decode CMD_READ replies. */
-static const uint8_t POC_MASTER_CONTACTS[NCHAN] __attribute__((unused)) = { 1, 2, 3, 4, 5, 6, 7, 8 };
-static const uint8_t POC_SLAVE_CONTACTS[NCHAN]  __attribute__((unused)) = { 16, 15, 14, 13, 12, 11, 10, 9 };
+ * The master uses SLAVE_CONTACTS to decode CMD_READ replies. */
+static const uint8_t MASTER_CONTACTS[NCHAN] __attribute__((unused)) = { 1, 2, 3, 4, 5, 6, 7, 8 };
+static const uint8_t SLAVE_CONTACTS[NCHAN]  __attribute__((unused)) = { 16, 15, 14, 13, 12, 11, 10, 9 };
 
 #ifdef SLAVE_BUILD
 static const chan_t CHAN[NCHAN] = {
@@ -48,4 +48,4 @@ static inline int chan_index_of_contact(int contact)
 	return -1;
 }
 
-#endif /* PINMAP_POC_H */
+#endif /* PINMAP_H */

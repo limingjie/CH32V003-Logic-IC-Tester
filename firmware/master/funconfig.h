@@ -1,7 +1,7 @@
 #ifndef __FUNCONFIG_H
 #define __FUNCONFIG_H
 
-/* Lite-16 POC master (U1). 48 MHz full speed — the tester does not
+/* Lite-16 master (U1). 48 MHz full speed — the tester does not
  * need the flashlight build's power saving (plan Rev 8). */
 #define FUNCONF_USE_PLL           1
 #define FUNCONF_USE_HSI           1

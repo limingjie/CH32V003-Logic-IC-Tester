@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1380" viewBox="0 0 1680 1380">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <style>text{font-family:DejaVu Sans,Arial,sans-serif} .t{font-size:26px;font-weight:bold} .h{font-size:17px;font-weight:bold} .n{font-size:14.5px} .sm{font-size:13px} .mono{font-family:DejaVu Sans Mono,monospace;font-size:13.5px}</style>
-<text x="40" y="48" class="t" text-anchor="start" fill="#111">POC wiring — unpowered pin detection only (no MOSFETs, no OLED)</text>
+<text x="40" y="48" class="t" text-anchor="start" fill="#111">Bench wiring — unpowered pin detection only (no MOSFETs, no OLED)</text>
 <text x="40" y="76" class="n" text-anchor="start" fill="#444">2× CH32V003F4P6 · 16 channels via 330 Ω · bus on PC6 · button on U2 PC1 · master prints over SWIO via the WCH-LinkE</text>
 <rect x="40" y="100" width="250" height="338" fill="#f4f6f8" stroke="#333" stroke-width="1.6" rx="6"/>
 <text x="165" y="126" class="h" text-anchor="middle" fill="#111">U1 — MAIN</text>
@@ -234,14 +234,14 @@
 <text x="1098" y="1007" class="mono" text-anchor="start" fill="#111">LinkE SWIO</text>
 <text x="1258" y="1007" class="sm" text-anchor="start" fill="#111">-&gt; MASTER PD1 (flash master + print stream)</text>
 <text x="1098" y="1039" class="mono" text-anchor="start" fill="#111">LinkE 5V/GND</text>
-<text x="1258" y="1039" class="sm" text-anchor="start" fill="#111">-&gt; board 5 V rail and GND (powers the POC)</text>
+<text x="1258" y="1039" class="sm" text-anchor="start" fill="#111">-&gt; board 5 V rail and GND (powers the rig)</text>
 <text x="1098" y="1081" class="sm" text-anchor="start" fill="#111">Report = master&#x27;s SWIO printf (ch32fun debug print), read with</text>
 <text x="1098" y="1101" class="sm" text-anchor="start" fill="#111">minichlink -T. The slave never prints; it only answers the master</text>
 <text x="1098" y="1121" class="sm" text-anchor="start" fill="#111">on the PC6 bus, and the master relays its status.</text>
 <text x="1098" y="1149" class="sm" text-anchor="start" fill="#111">Flashing the slave: move SWIO to the slave&#x27;s PD1, flash, then</text>
 <text x="1098" y="1169" class="sm" text-anchor="start" fill="#111">move it back to the master. Slave PD1 is unconnected at runtime.</text>
 <text x="40" y="1265" class="n" text-anchor="start" fill="#111">Power: both chips VDD (pin 9) -&gt; 5 V, VSS (pin 7) -&gt; GND, 100 nF across each. PD7/NRST: leave unconnected.</text>
-<text x="40" y="1310" class="sm" text-anchor="start" fill="#555">Not fitted in this POC: the 6 power MOSFETs + gate resistors, the OLED (U1 PC1/PC2 unconnected), and all gate outputs</text>
+<text x="40" y="1310" class="sm" text-anchor="start" fill="#555">Not shown on this sheet: the 6 power MOSFETs + gate resistors, the OLED (U1 PC1/PC2 unconnected), and all gate outputs</text>
 <text x="40" y="1332" class="sm" text-anchor="start" fill="#555">(U1 PC0/PC3/PC5/PD0, U2 PC0/PC2/PC3/PC5/PD0) stay unconnected. The PTC may sit in the 5 V feed if you want it.</text>
-<text x="40" y="1354" class="sm" text-anchor="start" fill="#555">POC detects, unpowered only: GND pin, VCC pin, NC pins, diode fingerprint. Input/output needs the powered stage — later.</text>
+<text x="40" y="1354" class="sm" text-anchor="start" fill="#555">Detects, unpowered only: GND pin, VCC pin, NC pins, diode fingerprint. Input/output needs the powered stages.</text>
 </svg>
