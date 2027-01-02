@@ -38,6 +38,17 @@
  * the search's probe sequence unchanged and fixes nothing —
  * its rungs exist to show whether the dose moves the pin at
  * all, and what the output does while it moves.
+ *
+ * READBACK V2 (2027-01-02): the ladder's verdict was that
+ * the v1 readback (plain read_mv: 241-cycle sampling, the
+ * output read ~85 us after release) overwhelmed the dosed
+ * node it measured — dose 0 already read flipped, the
+ * counted dose had no visible effect, and two different
+ * DUTs agreed to ~20 mV. The probe's readback, and only
+ * the readback, is therefore rebuilt to the §7 fast
+ * discipline (exp_fast_mv): 3-cycle sampling, the sampling
+ * capacitor zeroed on the grounded GND contact, and the
+ * output read first. The dose sequence is unchanged.
  * ==================================================================
  */
 
@@ -1781,6 +1792,17 @@ static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
 /* fixed ladder of doses through the SAME exp_probe() sequence    */
 /* and prints the raw pin and output levels per rung ([SXD]): the */
 /* rungs discriminate the mechanism before anything is fixed.     */
+/*                                                                    */
+/* READBACK V2 (2027-01-02): the first ladder's verdict was that  */
+/* the v1 readback overwhelmed the node — dose 0 already read at  */
+/* the opposite rail with the output already flipped, the counted */
+/* dose had no visible effect, and a 74HC04 and a 74HC132 agreed  */
+/* to ~20 mV (a tester-side artifact). The dose sequence below is */
+/* unchanged; only the readback is rebuilt, to the §7 fast        */
+/* discipline of chan_release_test() (exp_fast_mv): 3-cycle       */
+/* sampling, capacitor zeroed on the grounded GND contact, the    */
+/* output — a stiff driven node, and the rung's verdict — read    */
+/* first, the pin second as telemetry.                            */
 
 #define EXP_DOSE_MAX 2048u /* SysTick cycles (~42.7 us): >= 13x the
                             * worst modelled flip dose (1.35 tau at
@@ -1797,22 +1819,55 @@ static void sx_note(const char *s)
 	printf("[SX] %s\r\n", s);
 }
 
+/* Readback v2: one fast read of a master-side contact, built
+ * exactly the way chan_release_test() reads (channels.h): the
+ * ADC sample-time register is switched to 3 cycles (0.5 us
+ * aperture at the 6 MHz ADC clock, ~2.3 us per conversion),
+ * the sampling capacitor is zeroed by a throwaway conversion
+ * on a grounded channel — the applied map's GND contact,
+ * strapped to ground by its MOSFET for the whole powered
+ * session — immediately before the measuring conversion, and
+ * the 241-cycle configuration funAnalogInit() set is restored
+ * on exit, so the scan stages around the experiment see the
+ * ADC exactly as they expect it. One read completes in ~5 us.
+ * An off-master contact (never the case for the experiment's
+ * gates — schmitt_exp_run refuses those) falls back to the
+ * plain read_mv(). */
+static int exp_fast_mv(int contact)
+{
+	int li = chan_index_of_contact(contact);
+	int gi = chan_index_of_contact(s4_map->gnd);
+	if (li < 0 || gi < 0) return read_mv(contact);
+	uint32_t saved = ADC1->SAMPTR2;
+	ADC1->SAMPTR2 = 0; /* SMP fields (ch 0-9) = 000 -> 3 cycles */
+	(void)chan_adc(gi); /* zero the sampling capacitor */
+	uint16_t v = chan_adc(li);
+	ADC1->SAMPTR2 = saved;
+	return (int)((uint32_t)v * 5000u / 1023u);
+}
+
 static int exp_probe(int c_in, int c_out, int rising,
                      uint32_t dose, int *mv_out, int *out_mv_out)
 {
 	/* Reset to the start rail (strong drive, saturating:
 	 * 330 ohm x 40 pF = 13 ns against a 10 us pulse), dose
-	 * with the weak pull, release, then read the pin first
-	 * (the droop-critical value) and the output second.
-	 * The ladder also wants the raw output level, so it is
-	 * exported alongside the pin's. */
+	 * with the weak pull, release, then read back with the
+	 * v2 fast discipline (exp_fast_mv): the OUTPUT first —
+	 * a DUT output is a stiff driven node the ADC cannot
+	 * disturb, and its level is the rung's verdict — and
+	 * the pin second, as telemetry (it has floated a few us
+	 * longer by then; the value is evidence about the node,
+	 * never the verdict). The ladder also wants the raw
+	 * output level, so it is exported alongside the pin's.
+	 * The dose mechanism — reset, pull, timing — is v1's,
+	 * untouched: the readback is the only variable here. */
 	set_contact(c_in, rising ? CHMODE_DRIVE0 : CHMODE_DRIVE1);
 	Delay_Us(10);
 	set_contact(c_in, rising ? CHMODE_PULLUP : CHMODE_PULLDN);
 	if (dose) DelaySysTick(dose);
 	set_contact(c_in, CHMODE_HIZ);
-	int mv = read_mv(c_in);
-	int out_mv = read_mv(c_out);
+	int out_mv = exp_fast_mv(c_out);
+	int mv = exp_fast_mv(c_in);
 	if (mv_out) *mv_out = mv;
 	if (out_mv_out) *out_mv_out = out_mv;
 	/* Both target gates invert: the output falls at VT+,
@@ -2286,7 +2341,7 @@ int main(void)
 	int boot_power_ok = 1; /* cleared if the slave's VCC gates
 	                        * cannot be confirmed OFF at boot */
 	printf("\r\n[BOOT] Master ready.\r\n");
-	printf("[BOOT] DIAGNOSTIC build: [SXD] dose ladder, no search.\r\n");
+	printf("[BOOT] DIAGNOSTIC build: [SXD] dose ladder, readback v2 (S7 fast sampling, output first).\r\n");
 	frame_t f;
 	if (!bus_cmd(CMD_PING, NULL, 0, &f) || f.len < 1 ||
 	    f.payload[0] != BUS_ACK)
