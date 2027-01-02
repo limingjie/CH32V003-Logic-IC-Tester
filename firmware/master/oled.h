@@ -404,10 +404,18 @@ static void ui_set_line(int row, const char *text)
 	ui_lines[row][UI_COLS] = 0;
 }
 
+static int ui_bar_cells = -1; /* filled-cell count ui_progress()
+                               * last drew on the bar page; -1 =
+                               * unknown (nothing valid shown).
+                               * ui_clear() resets it: every
+                               * wholesale screen change starts
+                               * with ui_clear(). */
+
 static void ui_clear(void)
 {
 	for (int r = 0; r < UI_ROWS; r++) ui_set_line(r, "");
 	ui_draw_on = 0;
+	ui_bar_cells = -1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -421,7 +429,7 @@ static void ui_clear(void)
 static int ui_result_shown;
 static int ui_notes;
 static int ui_wrap_name(const char *name, int first_row, int max_lines);
-static void ui_bar_set(int done, int total);
+static int ui_bar_set(int done, int total);
 
 static void ui_scan_start(void)
 {
@@ -449,15 +457,25 @@ static void ui_note(const char *text)
 /* ------------------------------------------------------------------ */
 /* Progress bar: the bottom row of the progress screen,               */
 /* "[#####-----]" — 19 cells between the brackets, exactly one line.   */
-/* Stage 0 is the long, frozen-looking stage, so the bar advances     */
-/* once per return contact there and once per later stage boundary    */
-/* (main.c counts 20 units over a whole scan). ui_progress()          */
-/* rewrites only the bar's page, keeping each update to one 128-byte  */
-/* I2C transfer.                                                      */
+/* main.c counts 100 units over a whole scan, weighted by real        */
+/* stage time (Stage 0's census takes most of them).                  */
+/*                                                                    */
+/* ui_progress() is DIRTY-CHECKED: the bar page is rewritten only     */
+/* when the filled-cell count changes. A page write is ~12 ms of      */
+/* I2C, and in the powered stages the slave's 500 ms protocol         */
+/* watchdog drops VCC if bus frames stop — a per-candidate            */
+/* progress call in Stage 4's loop once starved it exactly that       */
+/* way (the bar was rewritten for every candidate while the loop      */
+/* sent no frames). With the check, the Stage-4 values 96..99 all     */
+/* fill the same 18 cells, so the loop draws nothing at all; the      */
+/* few draws that remain land between bus frames and cost ~12 ms      */
+/* of silence each, far inside the watchdog's budget.                 */
 
 #define UI_BAR_ROW (UI_ROWS - 1)
 
-static void ui_bar_set(int done, int total)
+/* Compose the bar text into its line buffer; returns the
+ * filled-cell count (what ui_progress() dirty-checks on). */
+static int ui_bar_set(int done, int total)
 {
 	char line[UI_COLS + 1];
 	int cells = UI_COLS - 2;
@@ -470,12 +488,15 @@ static void ui_bar_set(int done, int total)
 	line[UI_COLS - 1] = ']';
 	line[UI_COLS] = 0;
 	ui_set_line(UI_BAR_ROW, line);
+	return filled;
 }
 
 static void ui_progress(int done, int total)
 {
 	if (ui_result_shown) return;
-	ui_bar_set(done, total);
+	int filled = ui_bar_set(done, total);
+	if (filled == ui_bar_cells) return; /* page already shows it */
+	ui_bar_cells = filled;
 	ui_draw_page(UI_BAR_ROW);
 }
 
