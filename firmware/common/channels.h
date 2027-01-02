@@ -47,10 +47,25 @@ static inline void chan_all_hiz(void)
 	for (int i = 0; i < NCHAN; i++) chan_set(i, CHMODE_HIZ);
 }
 
-/* ADC counts 0..1023 (10-bit, VDD reference). Call funAnalogInit() first. */
+/* ADC counts 0..1023 (10-bit, VDD reference). Call funAnalogInit() first.
+ *
+ * The register sequence is ch32fun's funAnalogRead(), except that
+ * function's EOC wait spins unbounded — the only unbounded wait in
+ * either firmware. Here the wait carries a ~1 ms SysTick deadline
+ * (a conversion takes 2.3-42 us, so the headroom is ~25-400x):
+ * on timeout return 0, a reading callers already tolerate, rather
+ * than hang a scan or the slave's command loop. Every ADC read in
+ * both firmwares funnels through this function (chan_release_test
+ * included), so the deadline covers all of them. */
 static inline uint16_t chan_adc(int idx)
 {
-	return (uint16_t)funAnalogRead(CHAN[idx].adc);
+	ADC1->RSQR3 = CHAN[idx].adc;
+	ADC1->CTLR2 |= ADC_SWSTART; /* start sw conversion (auto clears) */
+	uint32_t t0 = bus_now();
+	while (!(ADC1->STATR & ADC_EOC)) {
+		if ((int32_t)(bus_now() - (t0 + BUS_MS(1))) >= 0) return 0;
+	}
+	return (uint16_t)ADC1->RDATAR;
 }
 
 static inline int chan_level(int idx)
