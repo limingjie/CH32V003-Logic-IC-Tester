@@ -28,8 +28,9 @@
  * fits entirely on ONE screen — no scrolling. ui_result()
  * guarantees it: the name wraps to at most 2 lines (the few
  * names that need 3 get compact two-line OLED forms in
- * main.c), a function/detail line, a header with the power
- * pins and the in/out counts, the map name, and — anchored
+ * main.c), a function/detail line, an optional note line, a
+ * package row carrying the power pins in colon form, a
+ * counts row, and — anchored
  * to the bottom three pages — the IC drawing: the part at
  * its real pin count inside a drawn shell. The text layout
  * runs on the host (tools/mock_result.c, UI_HOST_TEST) and
@@ -515,14 +516,28 @@ static void ui_splash(void)
 /*              stored label in digit-x form, uppercased and          */
 /*              abbreviated to fit; a counter's confirmed             */
 /*              modulus is appended ("UP/DOWN COUNTER MOD16").        */
-/*   package    "DIP-16" / "DIP-14" / "DIP-8" — the package alone    */
-/*              (the old MAP line is gone; the seat is visible        */
-/*              in the drawing's pin geometry).                       */
-/*   header     "VCC16 GND8 8IN 6OUT" — colon-free and uniform, so    */
-/*              two-digit counts need no fallback: the worst case     */
-/*              "VCC16 GND8 12IN 11OUT" is exactly 21 chars. With     */
-/*              no map applied the pins show as "--" and the          */
-/*              counts are omitted.                                   */
+/*   note       "SCHMITT NOT TESTABLE", between the function          */
+/*              and meta rows, for an entry whose candidates          */
+/*              split on Schmitt while its name takes ONE row         */
+/*              (the 00/132 twin, the CD4011/4093 twin, the           */
+/*              hex-inverter union's LS verdict): no channel          */
+/*              can measure a threshold, so the split is              */
+/*              reported, never hidden. The union's two-row           */
+/*              verdicts keep the caveat inline in the                */
+/*              function row instead — there is no row to             */
+/*              spare.                                                */
+/*   meta       package LEFT, power RIGHT-aligned, colon form:        */
+/*              "DIP-16     VCC:16 GND:8" — one row for both          */
+/*              (the seat itself is visible in the drawing's          */
+/*              pin geometry). The widest pair (DIP-16 with           */
+/*              VCC:16 GND:8) still leaves a gap inside 21.           */
+/*   counts     the pin counts only, in X-form:                       */
+/*              "8X INPUTS 4X OUTPUTS". The widest real pair          */
+/*              ("12X INPUTS 2X OUTPUTS") is exactly 21 chars:        */
+/*              inputs + outputs <= 14 on any seat, so a              */
+/*              two-digit count always pairs with a one-digit         */
+/*              one. With no map applied there is no meta row         */
+/*              and the counts are omitted.                           */
 /*   drawing    the IC drawing (pages 5..7, bottom-anchored): the     */
 /*              part in its shell at its real pin count, letters      */
 /*              per DUT pin — V = VCC, G = GND, I = input,            */
@@ -530,7 +545,7 @@ static void ui_splash(void)
 /*              only) the same skeleton carries "FAMILY: <family>"    */
 /*              then "NO LIBRARY MATCH". With no power                */
 /*              (letters == NULL) there is no classification to       */
-/*              draw: the header is followed by the no-power          */
+/*              draw: the meta row is followed by the no-power       */
 /*              advisory lines instead.                               */
 
 static int ui_wrap_name(const char *name, int first_row, int max_lines)
@@ -597,6 +612,12 @@ static int ui_wrap_name(const char *name, int first_row, int max_lines)
 /*   modulus and clock count ("U/D CTR MOD16 2-CLK"). The pass       */
 /*   runs ONLY in this OLED compose path; the console always          */
 /*   sees the full labels.                                            */
+/*                                                                    */
+/*   note: "SCHMITT NOT TESTABLE" when the entry's candidates         */
+/*   split on Schmitt (the schmitt_split fact, or the twin and        */
+/*   union kinds, which split by construction) AND the composed       */
+/*   name takes one row — the one-row condition is what leaves        */
+/*   a row free for it (see the layout above ui_result).              */
 /*                                                                    */
 /* kind is main.c's EK_* value and fam its FAM_* value (LS 1,         */
 /* CMOS 2; anything else reads as indeterminate here).                */
@@ -701,8 +722,10 @@ static void ui_label_line(const char *label, int fam, char *out,
 static void ui_screen_v4(int kind, const char *base, const char *label,
                          int fam, int modulus, const ui_facts_t *f,
                          char *name, unsigned nname,
-                         char *func, unsigned nfunc)
+                         char *func, unsigned nfunc,
+                         char *note, unsigned nnote)
 {
+	if (nnote) note[0] = 0;
 	if (kind == UIK_INV) {
 		if (fam == UIF_CMOS)
 			snprintf(name, nname,
@@ -712,10 +735,17 @@ static void ui_screen_v4(int kind, const char *base, const char *label,
 		else
 			snprintf(name, nname,
 			         "74X04/14\nCD40106/4069/4584");
-		snprintf(func, nfunc, "%s",
-		         (fam == UIF_LS || fam == UIF_CMOS)
-		         ? "6X INVERTER SCHMITT?"
-		         : "6X INVERTER FAMILY ?");
+		if (fam == UIF_LS) {
+			/* One name row: the Schmitt caveat moves
+			 * to the note row, out of the function. */
+			snprintf(func, nfunc, "6X INVERTER");
+			snprintf(note, nnote, "SCHMITT NOT TESTABLE");
+		} else {
+			snprintf(func, nfunc, "%s",
+			         (fam == UIF_CMOS)
+			         ? "6X INVERTER SCHMITT?"
+			         : "6X INVERTER FAMILY ?");
+		}
 		return;
 	}
 	if (kind == UIK_NAND_TWIN) {
@@ -726,6 +756,7 @@ static void ui_screen_v4(int kind, const char *base, const char *label,
 		else
 			snprintf(name, nname, "74X00/132");
 		snprintf(func, nfunc, "4X NAND GATES");
+		snprintf(note, nnote, "SCHMITT NOT TESTABLE");
 		return;
 	}
 	/* The generated name — the same rules as the console's
@@ -781,6 +812,16 @@ static void ui_screen_v4(int kind, const char *base, const char *label,
 		else
 			snprintf(name, nname, "74X%s", base);
 	}
+	/* The Schmitt note: the fact is set (today only the
+	 * CD4011/4093 twin) and the composed name — always a
+	 * single row on this path — leaves a row for it. */
+	{
+		int one_row = 1;
+		for (const char *p = name; *p; p++)
+			if (*p == '\n') { one_row = 0; break; }
+		if (f->schmitt_split && one_row)
+			snprintf(note, nnote, "SCHMITT NOT TESTABLE");
+	}
 	if (kind == UIK_COUNTER) {
 		/* Section 6: the confirmed modulus and the
 		 * entry's clock count — the two facts that
@@ -799,7 +840,48 @@ static void ui_screen_v4(int kind, const char *base, const char *label,
 	}
 }
 
+/* The meta row (package left, power right-aligned in colon
+ * form) and the counts row (pin counts only, X-form), shared
+ * by the identified and fingerprint skeletons. The meta row
+ * appears when a map applied (a package, or a known VCC pin);
+ * the counts row only when a classification exists to count.
+ * Returns the next free row. */
+static int ui_meta_rows(int row, const char *pkg, int vcc_pin,
+                        int gnd_pin, const char *letters,
+                        int n_in, int n_out)
+{
+	if (pkg || vcc_pin > 0) {
+		char line[UI_COLS + 1];
+		memset(line, ' ', UI_COLS);
+		line[UI_COLS] = 0;
+		if (pkg) {
+			int n = (int)strlen(pkg);
+			if (n > UI_COLS) n = UI_COLS;
+			memcpy(line, pkg, (size_t)n);
+		}
+		if (vcc_pin > 0) {
+			char pw[32];
+			snprintf(pw, sizeof(pw), "VCC:%d GND:%d",
+			         vcc_pin, gnd_pin);
+			int pl = (int)strlen(pw);
+			/* Right-aligned; the widest pair (DIP-16
+			 * with VCC:16 GND:8) cannot reach the
+			 * package text. */
+			memcpy(line + (UI_COLS - pl), pw, (size_t)pl);
+		}
+		ui_set_line(row++, line);
+	}
+	if (letters) {
+		char cnt[32];
+		snprintf(cnt, sizeof(cnt), "%dX INPUTS %dX OUTPUTS",
+		         n_in, n_out);
+		ui_set_line(row++, cnt);
+	}
+	return row;
+}
+
 static void ui_result(const char *name, const char *func_line,
+                      const char *note_line,
                       const char *fam_line, int vcc_pin, int gnd_pin,
                       const char *pkg, int span,
                       const char *letters, int n_in, int n_out)
@@ -807,35 +889,29 @@ static void ui_result(const char *name, const char *func_line,
 	ui_clear();
 	int row;
 	if (name) {
-		/* v4: name rows, function row, package row, then
-		 * the pins header and the drawing. */
+		/* v4: name rows, function row, the Schmitt note
+		 * row when the entry carries one, then the meta
+		 * and counts rows and the drawing. */
 		row = ui_wrap_name(name, 0, 2);
 		if (func_line) ui_set_line(row++, func_line);
-		if (pkg) ui_set_line(row++, pkg);
+		if (note_line && note_line[0])
+			ui_set_line(row++, note_line);
 	} else if (fam_line) {
 		/* Fingerprint screen, same skeleton: family,
-		 * no-match, package (when a map applied), header,
-		 * drawing. */
+		 * no-match, then the meta and counts rows and
+		 * the drawing. */
 		char line[UI_COLS + 1];
 		snprintf(line, sizeof(line), "FAMILY: %s", fam_line);
 		ui_set_line(0, line);
 		ui_set_line(1, "NO LIBRARY MATCH");
 		row = 2;
-		if (pkg) ui_set_line(row++, pkg);
 	} else {
 		ui_set_line(0, "NO LIBRARY MATCH");
 		ui_set_line(1, "STAGE 0: UNKNOWN MAP");
 		row = 2;
 	}
-	{
-		char hdr[64];
-		if (vcc_pin > 0)
-			snprintf(hdr, sizeof(hdr), "VCC%d GND%d %dIN %dOUT",
-			         vcc_pin, gnd_pin, n_in, n_out);
-		else
-			snprintf(hdr, sizeof(hdr), "VCC-- GND--");
-		ui_set_line(row++, hdr);
-	}
+	row = ui_meta_rows(row, pkg, vcc_pin, gnd_pin, letters,
+	                   n_in, n_out);
 	if (letters) {
 		/* The drawing's per-pin letters, in DUT pin order:
 		 * the letters array is indexed by DUT pin (main.c's

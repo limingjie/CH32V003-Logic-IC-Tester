@@ -51,6 +51,8 @@ static char ui_name[128]; /* Stage 4's v4 name rows, for the
                            * result screen; empty = fingerprint only */
 static char ui_func[64];  /* Stage 4's v4 function row for the
                            * result screen (see ui_screen_v4) */
+static char ui_snote[24]; /* Stage 4's v4 Schmitt note row
+                           * ("SCHMITT NOT TESTABLE" or empty) */
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -1796,6 +1798,7 @@ static void stage4_identify(const powermap_t *m, int span,
 #ifndef DEBUG
 	ui_name[0] = 0;
 	ui_func[0] = 0;
+	ui_snote[0] = 0;
 #endif
 	s4_map = m;
 	s4_cls_in = 0;
@@ -1865,7 +1868,8 @@ static void stage4_identify(const powermap_t *m, int span,
 				ui_screen_v4(e->kind, e->base, e->label,
 				             fam_class, s4_modulus, &fcts,
 				             ui_name, sizeof(ui_name),
-				             ui_func, sizeof(ui_func));
+				             ui_func, sizeof(ui_func),
+				             ui_snote, sizeof(ui_snote));
 			}
 #endif
 			if (e->kind == EK_COUNTER && s4_modulus)
@@ -2021,6 +2025,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 						 * fingerprint line. */
 						ui_result(ui_name[0] ? ui_name : NULL,
 						          ui_name[0] ? ui_func : NULL,
+						          ui_name[0] ? ui_snote : NULL,
 						          fam_class == FAM_LS ? "TTL-TYPE" :
 						          fam_class == FAM_CMOS ? "CMOS" :
 						          fam_class == FAM_MIXED ? "MIXED" : "UNKNOWN",
@@ -2091,7 +2096,7 @@ static void analyze_and_report(void)
 		 * ending; returning here without it would leave
 		 * the OLED on the Stage-0 progress screen forever,
 		 * indistinguishable from a freeze. */
-		ui_result(NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
+		ui_result(NULL, NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
 #endif
 		return;
 	}
@@ -2229,7 +2234,7 @@ static void analyze_and_report(void)
 		}
 		printf("[SCAN] Result: NO MATCH (no power applied).\r\n");
 #ifndef DEBUG
-		ui_result(NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
+		ui_result(NULL, NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
 #endif
 	}
 }
