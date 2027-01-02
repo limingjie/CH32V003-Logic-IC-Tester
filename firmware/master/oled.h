@@ -404,7 +404,7 @@ static void ui_set_line(int row, const char *text)
 	ui_lines[row][UI_COLS] = 0;
 }
 
-static int ui_bar_cells = -1; /* filled-cell count ui_progress()
+static int ui_bar_cells = -1; /* filled-cell count ui_bar()
                                * last drew on the bar page; -1 =
                                * unknown (nothing valid shown).
                                * ui_clear() resets it: every
@@ -429,7 +429,7 @@ static void ui_clear(void)
 static int ui_result_shown;
 static int ui_notes;
 static int ui_wrap_name(const char *name, int first_row, int max_lines);
-static int ui_bar_set(int done, int total);
+static int ui_bar_set(int filled);
 
 static void ui_scan_start(void)
 {
@@ -437,7 +437,7 @@ static void ui_scan_start(void)
 	ui_notes = 0;
 	ui_clear();
 	ui_set_line(0, "LOGIC IC TESTER");
-	ui_bar_set(0, 1);
+	ui_bar_set(0);
 }
 
 static void ui_note(const char *text)
@@ -457,29 +457,30 @@ static void ui_note(const char *text)
 /* ------------------------------------------------------------------ */
 /* Progress bar: the bottom row of the progress screen,               */
 /* "[#####-----]" — 19 cells between the brackets, exactly one line.   */
-/* main.c counts 100 units over a whole scan, weighted by real        */
-/* stage time (Stage 0's census takes most of them).                  */
+/* main.c drives it with ui_bar(cells): the argument is the exact     */
+/* filled-cell count, a literal constant at each call site — stage    */
+/* milestones only, no percentages and no arithmetic anywhere in      */
+/* the progress path.                                                 */
 /*                                                                    */
-/* ui_progress() is DIRTY-CHECKED: the bar page is rewritten only     */
-/* when the filled-cell count changes. A page write is ~12 ms of      */
-/* I2C, and in the powered stages the slave's 500 ms protocol         */
-/* watchdog drops VCC if bus frames stop — a per-candidate            */
-/* progress call in Stage 4's loop once starved it exactly that       */
-/* way (the bar was rewritten for every candidate while the loop      */
-/* sent no frames). With the check, the Stage-4 values 96..99 all     */
-/* fill the same 18 cells, so the loop draws nothing at all; the      */
-/* few draws that remain land between bus frames and cost ~12 ms      */
-/* of silence each, far inside the watchdog's budget.                 */
+/* ui_bar() is DIRTY-CHECKED: the bar page is rewritten only when     */
+/* the filled-cell count changes. A page write is ~12 ms of I2C,      */
+/* and in the powered stages the slave's 500 ms protocol watchdog     */
+/* drops VCC if bus frames stop — a per-candidate progress call in    */
+/* Stage 4's loop once starved it exactly that way (the bar was       */
+/* rewritten for every candidate while the loop sent no frames).      */
+/* The constant milestones land at stage boundaries, between bus      */
+/* frames, and Stage 4 makes no bar calls at all, so the powered      */
+/* stages stay off the I2C bus while they work.                       */
 
 #define UI_BAR_ROW (UI_ROWS - 1)
 
-/* Compose the bar text into its line buffer; returns the
- * filled-cell count (what ui_progress() dirty-checks on). */
-static int ui_bar_set(int done, int total)
+/* Compose the bar text into its line buffer with exactly `filled`
+ * cells; returns the filled-cell count (what ui_bar() dirty-checks
+ * on), clamped to the bar's width. */
+static int ui_bar_set(int filled)
 {
 	char line[UI_COLS + 1];
 	int cells = UI_COLS - 2;
-	int filled = total > 0 ? (done * cells) / total : 0;
 	if (filled > cells) filled = cells;
 	if (filled < 0) filled = 0;
 	line[0] = '[';
@@ -491,10 +492,10 @@ static int ui_bar_set(int done, int total)
 	return filled;
 }
 
-static void ui_progress(int done, int total)
+static void ui_bar(int cells)
 {
 	if (ui_result_shown) return;
-	int filled = ui_bar_set(done, total);
+	int filled = ui_bar_set(cells);
 	if (filled == ui_bar_cells) return; /* page already shows it */
 	ui_bar_cells = filled;
 	ui_draw_page(UI_BAR_ROW);

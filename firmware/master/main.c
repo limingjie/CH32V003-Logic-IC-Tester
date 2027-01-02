@@ -248,13 +248,6 @@ static void run_scan_matrix(void)
 	ev_n = 0;
 	bus_fault = 0;
 
-#ifndef DEBUG
-	int s0_acc = 0;	/* Stage 0 bar accumulator: += 74 per return
-			 * contact below, >> 4 reproduces R * 74 / 16
-			 * exactly — no divider (RV32EC has none in
-			 * hardware, and the libgcc routine costs
-			 * flash as well as cycles). */
-#endif
 	for (int R = 1; R <= 16 && !bus_fault; R++) {
 		for (int X = 1; X <= 16 && !bus_fault; X++) {
 			if (X == R) continue;
@@ -275,13 +268,17 @@ static void run_scan_matrix(void)
 		/* Contacts 9..16 live on the slave: those measurements were
 		 * dispatched over the bus and their data relayed back. */
 #ifndef DEBUG
-		/* Stage 0 is the long stage: the 100-unit bar gives
-		 * it 0..74, one step per return contact (the later
-		 * stages share 75..100 by weight — see the call
-		 * sites). The bar is dirty-checked in oled.h, so
-		 * repeated cell counts cost no redraw. */
-		s0_acc += 74;
-		ui_progress(s0_acc >> 4, 100);
+		/* Stage 0 is the long stage: the bar fills by
+		 * constant milestones as the census walks the
+		 * return contacts — cells 3/7/10/14 at contacts
+		 * 4/8/12/16, the counts the old percentage bar
+		 * showed at those contacts. The bar is
+		 * dirty-checked in oled.h, so a repeated cell
+		 * count costs no redraw. */
+		if (R == 4) ui_bar(3);
+		else if (R == 8) ui_bar(7);
+		else if (R == 12) ui_bar(10);
+		else if (R == 16) ui_bar(14);
 #endif
 	}
 	all_contacts_hiz();
@@ -977,23 +974,7 @@ static void stage3_classify(const powermap_t *m, int span,
 {
 	*n_in = 0;
 	*n_out = 0;
-#ifndef DEBUG
-	int s3_val = 78, s3_acc = 0;	/* Stage 3 bar (Bresenham):
-					 * acc += 9 per pin, one val++
-					 * per span accumulated — the
-					 * exact 78 + (pin-1)*9/span
-					 * sequence, no divider. */
-#endif
 	for (int pin = 1; pin <= span && pwr_active; pin++) {
-#ifndef DEBUG
-		/* 100-unit bar: Stage 3's ramp is 78 -> 87 across
-		 * the span; the dirty-checked bar redraws only
-		 * when a cell boundary is crossed (~3 draws in
-		 * this pass), each landing between bus frames. */
-		ui_progress(s3_val, 100);
-		s3_acc += 9;
-		while (s3_acc >= span) { s3_acc -= span; s3_val++; }
-#endif
 		int c = pin_to_contact_m(m, pin);
 		if (c == m->vcc) {
 			pin_class[pin] = PINCLS_POWER;
@@ -1042,7 +1023,7 @@ static void stage3_classify(const powermap_t *m, int span,
 	}
 
 #ifndef DEBUG
-	if (pwr_active) ui_progress(87, 100);
+	if (pwr_active) ui_bar(16);
 #endif
 
 	/* Enable-aware re-probe (tri-state parts): with every other
@@ -1066,18 +1047,6 @@ static void stage3_classify(const powermap_t *m, int span,
 	 * mixed per-pin levels: 47, 156, 266) stay INPUT and are
 	 * still carried by the Stage-4 tri-state rule. */
 	if (pwr_active && *n_in > 0) {
-#ifndef DEBUG
-		int rp_val = 87, rp_acc = 0;	/* Re-probe bar
-						 * (Bresenham over
-						 * t = lvl*span+pin-1:
-						 * acc += 3 per pin, one
-						 * val++ per span — the
-						 * exact 87 + t*6/(2*span)
-						 * sequence (6/(2*span)
-						 * == 3/span), no
-						 * divider. State spans
-						 * both group levels. */
-#endif
 		for (int lvl = 0; lvl <= 1 && pwr_active; lvl++) {
 			int grouped = 0;
 			for (int pin = 1; pin <= span; pin++) {
@@ -1092,14 +1061,6 @@ static void stage3_classify(const powermap_t *m, int span,
 			}
 			if (!grouped) break;
 			for (int pin = 1; pin <= span && pwr_active; pin++) {
-#ifndef DEBUG
-				/* Re-probe ramp: 87 -> <=93 over both
-				 * group levels (same dirty-check
-				 * argument as the first pass). */
-				ui_progress(rp_val, 100);
-				rp_acc += 3;
-				while (rp_acc >= span) { rp_acc -= span; rp_val++; }
-#endif
 				if (pin_class[pin] != PINCLS_INPUT &&
 				    pin_class[pin] != PINCLS_NC)
 					continue;
@@ -1135,6 +1096,9 @@ static void stage3_classify(const powermap_t *m, int span,
 			 * here would cut the VCC gate mid-session. */
 			contacts_hiz(0);
 		}
+#ifndef DEBUG
+		if (pwr_active) ui_bar(17);
+#endif
 	}
 }
 
@@ -1912,10 +1876,9 @@ static void stage4_identify(const powermap_t *m, int span,
 	printf("[SCAN] Stage 4: functional identification\r\n");
 #ifndef DEBUG
 	ui_note("STAGE 4: FUNCTIONAL ID");
-	/* No bar call at entry: the value is already 96 from the
-	 * VCC re-confirm, and the per-candidate calls in the loop
-	 * below carry it to 99 — all inside one bar cell, so the
-	 * dirty-checked bar draws nothing during Stage 4. */
+	/* No bar calls in Stage 4: the caller set the bar to
+	 * 18 cells after the VCC re-confirm, and it stays
+	 * there until the result ending fills it. */
 #endif
 #ifndef DEBUG
 	ui_name[0] = 0;
@@ -1931,20 +1894,8 @@ static void stage4_identify(const powermap_t *m, int span,
 	}
 
 	int eligible = 0, identified = 0;
-#ifndef DEBUG
-	int s4_val = 96, s4_acc = 0;	/* Stage 4 bar (Bresenham):
-					 * acc += 3 per candidate, one
-					 * val++ per NLIB accumulated —
-					 * the exact 96 + (i+1)*3/NLIB
-					 * sequence, no divider. */
-#endif
 	for (unsigned i = 0; i < NLIB && pwr_active; i++) {
 		iwdg_feed(); /* per Stage-4 candidate (fetch included) */
-#ifndef DEBUG
-		s4_acc += 3;
-		while (s4_acc >= NLIB) { s4_acc -= NLIB; s4_val++; }
-		ui_progress(s4_val, 100);
-#endif
 		libentry_t ent;
 		const libentry_t *e = &ent;
 		lib_get(i, &ent);
@@ -2103,7 +2054,6 @@ static void run_powered_stages(const powermap_t *m, int span)
 	printf("[SCAN] Stage 2: power up (GND first, then VCC)\r\n");
 #ifndef DEBUG
 	ui_note("STAGE 2: POWER ON");
-	ui_progress(77, 100);
 #endif
 	fam_class = FAM_NONE; /* per-scan state for Stages 3/4 */
 	rel_out_mask = 0;
@@ -2115,7 +2065,6 @@ static void run_powered_stages(const powermap_t *m, int span)
 		printf("[SCAN] Stage 3: pin classification (fight probe)\r\n");
 #ifndef DEBUG
 		ui_note("STAGE 3: PIN CLASS");
-		ui_progress(78, 100);
 #endif
 		stage3_classify(m, span, &n_in, &n_out, pin_class);
 		/* No loaded-drive measurement here: it was removed.
@@ -2132,9 +2081,6 @@ static void run_powered_stages(const powermap_t *m, int span)
 			stage2_family(m, span, pin_class);
 		}
 		if (pwr_active) {
-#ifndef DEBUG
-			ui_progress(95, 100);
-#endif
 			/* Re-confirm the VCC gate before believing any of
 			 * the Stage-2/3 results: the slave's protocol
 			 * watchdog cuts VCC after 500 ms without a valid
@@ -2146,7 +2092,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 				               "BUS ERR - VCC lost while powered; discarded");
 			} else {
 #ifndef DEBUG
-				ui_progress(96, 100);
+				ui_bar(18);
 #endif
 				/* Stage 4 in the same powered session, gated
 				 * by the re-confirmed rail like everything
@@ -2164,7 +2110,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 						 * map stores contacts) and the
 						 * family in words for the
 						 * fingerprint line. */
-						ui_progress(100, 100);
+						ui_bar(19);
 						ui_result(ui_name[0] ? ui_name : NULL,
 						          ui_name[0] ? ui_func : NULL,
 						          ui_name[0] ? ui_snote : NULL,
@@ -2238,7 +2184,7 @@ static void analyze_and_report(void)
 		 * ending; returning here without it would leave
 		 * the OLED on the Stage-0 progress screen forever,
 		 * indistinguishable from a freeze. */
-		ui_progress(100, 100);
+		ui_bar(19);
 		ui_result(NULL, NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
 #endif
 		return;
@@ -2347,7 +2293,6 @@ static void analyze_and_report(void)
 	printf("[SCAN] Stage 1: power map match\r\n");
 #ifndef DEBUG
 	ui_note("STAGE 1: MAP MATCH");
-	ui_progress(75, 100);
 #endif
 	if (gnd_node)
 		printf("  %s detected on PIN %d\r\n", "GND", log_pin(hit, gnd_node, span));
@@ -2377,7 +2322,7 @@ static void analyze_and_report(void)
 		}
 		printf("[SCAN] Result: NO MATCH (no power applied).\r\n");
 #ifndef DEBUG
-		ui_progress(100, 100);
+		ui_bar(19);
 		ui_result(NULL, NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
 #endif
 	}
@@ -2388,6 +2333,7 @@ static void do_scan(const char *trigger)
 	(void)trigger; /* read only by the console line below */
 #ifndef DEBUG
 	ui_scan_start();
+	ui_bar(0);
 #endif
 	printf("\r\n[SCAN] %s - identifying.\r\n", trigger);
 	printf("[SCAN] Stage 0: unpowered census\r\n");
