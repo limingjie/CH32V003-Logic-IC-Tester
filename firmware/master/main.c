@@ -138,11 +138,33 @@ static uint16_t read_contact(int contact)
 	return 0;
 }
 
-static void all_contacts_hiz(void)
+/*
+ * Resync every channel to Hi-Z, local and shadowed alike.
+ * kill_gates=1 also sends CMD_ALL_OFF, whose slave semantics
+ * are "channels Hi-Z AND the VCC gates OFF" (bus.h) — what the
+ * power paths (power_on / power_off / power_abort, the Stage-0
+ * end) want. kill_gates=0 sends a plain CMD_SETCH of all-Hi-Z
+ * modes instead and never touches a gate. A powered phase that
+ * only needs its channels back (the Stage-3 re-probe) MUST use
+ * kill_gates=0: an ALL_OFF there cuts the DUT's VCC mid-session
+ * — the 2027-01-01 bench fault ("VCC lost while powered") on
+ * every part with an input pin, because the re-probe's channel
+ * reset was routed through the gate-killing helper.
+ */
+static void contacts_hiz(int kill_gates)
 {
 	chan_all_hiz();
 	for (int i = 0; i < NCHAN; i++) shadow_remote[i] = CHMODE_HIZ;
-	bus_cmd(CMD_ALL_OFF, NULL, 0, NULL);
+	if (kill_gates) {
+		bus_cmd(CMD_ALL_OFF, NULL, 0, NULL);
+	} else if (!remote_setch()) {
+		bus_fault = 1;
+	}
+}
+
+static void all_contacts_hiz(void)
+{
+	contacts_hiz(1);
 }
 
 /* ------------------------------------------------------------------ */
@@ -238,9 +260,6 @@ static void run_scan_matrix(void)
 		set_contact(R, CHMODE_HIZ);
 		/* Contacts 9..16 live on the slave: those measurements were
 		 * dispatched over the bus and their data relayed back. */
-		printf("  return contact %2d : GND clamps %2d, VCC clamps %2d%s\r\n",
-		       R, gnd_cnt[R], vcc_cnt[R],
-		       chan_index_of_contact(R) >= 0 ? "" : " (via slave)");
 #ifndef DEBUG
 		/* Stage 0 is the long stage: one progress-bar unit
 		 * per return contact, plus one per later stage
@@ -447,14 +466,14 @@ static int map_servable(const powermap_t *m)
  * Macros, not functions: in the product build printf compiles
  * away, and a static function referenced only from printf calls
  * would warn as unused. */
-#define gate_src_vcc(m) ((m)->vcc == 16 ? "slave PC0" : \
-                         (m)->vcc == 13 ? "slave PD0" : "master PC0")
-#define gate_src_gnd(m) ((m)->gnd == 8 ? "master PD0" : \
-                         (m)->gnd == 7 ? "master PC3" : "master PC5")
-#define gate_ref_vcc(m) ((m)->vcc == 16 ? "Q9 (slave PC0)" : \
-                         (m)->vcc == 13 ? "Q2 (slave PD0)" : "Q1 (master PC0)")
-#define gate_ref_gnd(m) ((m)->gnd == 8 ? "Q6 (master PD0)" : \
-                         (m)->gnd == 7 ? "Q5 (master PC3)" : "Q3 (master PC5)")
+#define gate_src_vcc(m) ((m)->vcc == 16 ? "U2 PC0" : \
+                         (m)->vcc == 13 ? "U2 PD0" : "U1 PC0")
+#define gate_src_gnd(m) ((m)->gnd == 8 ? "U1 PD0" : \
+                         (m)->gnd == 7 ? "U1 PC3" : "U1 PC5")
+#define gate_ref_vcc(m) ((m)->vcc == 16 ? "Q9 (U2 PC0)" : \
+                         (m)->vcc == 13 ? "Q2 (U2 PD0)" : "Q1 (U1 PC0)")
+#define gate_ref_gnd(m) ((m)->gnd == 8 ? "Q6 (U1 PD0)" : \
+                         (m)->gnd == 7 ? "Q5 (U1 PC3)" : "Q3 (U1 PC5)")
 
 static const powermap_t *pwr_map; /* map currently applied */
 static int      pwr_active;       /* one of our gates is on */
@@ -476,11 +495,20 @@ static int read_mv(int contact)
  * master's own VCC gate (contact 1) there is no bus: this chip
  * wrote the latch itself, and the write is the state.
  */
+static uint8_t last_poll_status; /* payload[1] of the last POLL
+                                  * gates_confirm_vcc received */
+static int     last_poll_ok;     /* that POLL was answered at all */
+
 static int gates_confirm_vcc(const powermap_t *m, int want_on)
 {
 	if (m->vcc == 1) return 1; /* local gate: the write is the state */
 	frame_t f;
-	if (!bus_cmd(CMD_POLL, NULL, 0, &f) || f.len < 2) return 0;
+	if (!bus_cmd(CMD_POLL, NULL, 0, &f) || f.len < 2) {
+		last_poll_ok = 0;
+		return 0;
+	}
+	last_poll_ok = 1;
+	last_poll_status = f.payload[1];
 	uint8_t bit = (m->vcc == 13) ? POLL_STATUS_VCC13_ON : POLL_STATUS_VCC_ON;
 	return ((f.payload[1] & bit) != 0) == !!want_on;
 }
@@ -528,10 +556,42 @@ static void power_abort(const char *tag)
 	 * on, then GND released last. */
 	printf("[SCAN] %s - power removed under fault rules (VCC %s).\r\n",
 	       tag, confirmed ? "off, confirmed"
-	                      : "unconfirmed - slave watchdog drops it in 500 ms");
+	                      : "unconfirmed - watchdog backstop");
 #ifndef DEBUG
 	ui_fault(tag);
 #endif
+}
+
+/*
+ * The "VCC lost" aborts (the post-Stage-3 re-confirm and the
+ * Stage-4 re-confirm): before removing power, put the evidence
+ * on the console — the phase reached and the POLL status byte
+ * behind the failed confirm — so one bench run names the cause
+ * class. WDTRIP set means the slave's 500 ms protocol watchdog
+ * cut the gate (a master stall starved the bus); WDTRIP clear
+ * with the VCC bit clear means the gate was commanded off or
+ * never latched; "not answered" means the bus itself failed.
+ * The byte is snapshotted first: power_abort's own retries
+ * POLL again and would overwrite it.
+ */
+static void vcc_lost_abort(const char *phase, const char *tag)
+{
+	int ok = last_poll_ok;
+	uint8_t st = last_poll_status;
+	(void)phase; /* read only by the console lines below */
+	(void)st;
+	if (ok)
+		printf("  VCC re-confirm FAILED (%s): POLL status 0x%02X"
+		       " - HIZ %d, WDTRIP %d, VCC T1 %d, VCC T4 %d.\r\n",
+		       phase, st,
+		       !!(st & POLL_STATUS_HIZ),
+		       !!(st & POLL_STATUS_WDTRIP),
+		       !!(st & POLL_STATUS_VCC_ON),
+		       !!(st & POLL_STATUS_VCC13_ON));
+	else
+		printf("  VCC re-confirm FAILED (%s): POLL not answered.\r\n",
+		       phase);
+	power_abort(tag);
 }
 
 /* Normal removal: VCC off first (confirmed), then GND (§6). */
@@ -545,7 +605,7 @@ static void power_off(void)
 	}
 	gate_gnd_set(pwr_map->gnd, 0);
 	pwr_active = 0;
-	printf("  Power off: VCC %d OFF (confirmed), GND %d OFF.\r\n",
+	printf("  Power off: VCC %d OFF, GND %d OFF.\r\n",
 	       pwr_map->vcc, pwr_map->gnd);
 }
 
@@ -563,12 +623,12 @@ static int power_on(const powermap_t *m)
 	gate_gnd_set(m->gnd, 1); /* GND first, every map (§6) */
 	pwr_active = 1;
 	Delay_Ms(1);             /* §6 settle */
-	printf("  GND contact %d ON (%s).\r\n", m->gnd, gate_src_gnd(m));
+	printf("  GND %d ON (%s).\r\n", m->gnd, gate_src_gnd(m));
 	if (!gates_set_vcc(m, 1)) {
 		power_abort("BUS ERR - VCC gate unconfirmed at power-on");
 		return 0;
 	}
-	printf("  VCC contact %d ON (%s) - confirmed.\r\n",
+	printf("  VCC %d ON (%s) confirmed.\r\n",
 	       m->vcc, gate_src_vcc(m));
 	return 1;
 }
@@ -648,7 +708,7 @@ static void stage2_census(const powermap_t *m, int span)
 	 * specifies the check, not the numbers. */
 	int vcc_mv = read_mv(m->vcc);
 	int gnd_mv = read_mv(m->gnd);
-	printf("  Delivered rail: VCC %d.%02d V, GND %d.%02d V.\r\n",
+	printf("  Rail: VCC %d.%02d V, GND %d.%02d V.\r\n",
 	       vcc_mv / 1000, (vcc_mv % 1000) / 10,
 	       gnd_mv / 1000, (gnd_mv % 1000) / 10);
 	if (bus_fault) {
@@ -661,17 +721,14 @@ static void stage2_census(const powermap_t *m, int span)
 	}
 
 	/* Then the read-only census: every channel Hi-Z, read the
-	 * whole span, in DUT pin order. */
-	printf("  Pin voltages (powered, Hi-Z):\r\n");
+	 * whole span, in DUT pin order. The reads run (a dead slave
+	 * bus must surface here, as bus_fault, before any probing
+	 * starts); the per-pin voltage dump is not printed —
+	 * Stage 3's fight lines report every pin's behaviour right
+	 * after, and the console build is the tight one (fit pass). */
 	for (int pin = 1; pin <= span; pin++) {
 		int c = pin_to_contact_m(m, pin);
-		int mv = read_mv(c);
-		printf("  PIN %2d : %d.%02d V\r\n", pin,
-		       mv / 1000, (mv % 1000) / 10);
-		(void)mv; /* the read itself is the census — it runs
-		           * the ADC/bus read for this contact and can
-		           * raise bus_fault; the value feeds only the
-		           * console line above */
+		(void)read_mv(c);
 	}
 	if (bus_fault) {
 		power_abort("BUS ERR - no slave reply (census)");
@@ -697,7 +754,6 @@ static void stage2_family(const powermap_t *m, int span,
 	/* Family signature: drive each INPUT pin LOW for 10 us,
 	 * release it, and sample the node at ~3 us; the verdict
 	 * threshold is 0.50 V (see RELEASE_LS_MV). */
-	printf("  Release test (INPUT): LOW 10 us, sample ~3 us, thr 0.50 V.\r\n");
 	int ls = 0, cmos = 0;
 	for (int pin = 1; pin <= span && pwr_active; pin++) {
 		int c = pin_to_contact_m(m, pin);
@@ -711,18 +767,18 @@ static void stage2_family(const powermap_t *m, int span,
 		const char *band;
 		if (mv >= RELEASE_LS_MV && mv <= RELEASE_LS_MAX_MV) {
 			ls++;
-			band = "sources current - TTL-type input";
+			band = "TTL-type input";
 		} else if (mv > RELEASE_LS_MAX_MV) {
-			band = "driven HIGH - output-like, not an input signature";
+			band = "driven HIGH - output-like";
 		} else {
 			cmos++;
-			band = "leakage only - CMOS-class input";
+			band = "CMOS-class input";
 		}
 		(void)band; /* read only by the console line below */
 		printf("  PIN %2d : %d.%02d V at ~3 us -> %s\r\n",
 		       pin, mv / 1000, (mv % 1000) / 10, band);
 		if (power_expired()) {
-			printf("  Power limit (%d s) - removing power.\r\n",
+			printf("  Power limit %d s - power off.\r\n",
 			       PWR_LIMIT_MS / 1000);
 			power_off();
 			return;
@@ -747,10 +803,10 @@ static void stage2_family(const powermap_t *m, int span,
 		 * in this build can either (a loaded drive reads
 		 * the MCU side of the 330 ohm, not the DUT pin),
 		 * so the CMOS verdict is reported plain. */
-		printf("  Family: CMOS class - 74HC/CD4000 (cannot split).\r\n");
+		printf("  Family: CMOS class (74HC/CD4000).\r\n");
 	} else if (ls && cmos) {
 		fam_class = FAM_MIXED;
-		printf("  Family: mixed signatures (%d TTL-type, %d CMOS).\r\n", ls, cmos);
+		printf("  Family: mixed (%d TTL-type, %d CMOS).\r\n", ls, cmos);
 	} else {
 		fam_class = FAM_NONE;
 		printf("  Family: no input signature.\r\n");
@@ -833,7 +889,7 @@ static int fight_verdict(int contact, int pin,
 	*med_v1 = med3(v1[0], v1[1], v1[2]);
 #ifdef DEBUG
 	if ((nh != 0 && nh != 3) || (nl != 0 && nl != 3))
-		printf("  PIN %2d : probe rounds disagree (holds-HIGH %d/3, holds-LOW %d/3) - majority rules.\r\n",
+		printf("  PIN %2d : rounds disagree H %d/3 L %d/3.\r\n",
 		       pin, nh, nl);
 #endif
 	return 0;
@@ -869,18 +925,14 @@ static void stage3_classify(const powermap_t *m, int span,
 			power_abort("BUS ERR - no slave reply (classification)");
 			return;
 		}
-		if (hh) {
+		if (hh || hl) {
 			(*n_out)++;
 			pin_class[pin] = PINCLS_OUTPUT;
-			printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) against pull-%s\r\n",
-			       pin, "HIGH", mv0 / 1000, (mv0 % 1000) / 10, "down");
-			continue;
-		}
-		if (hl) {
-			(*n_out)++;
-			pin_class[pin] = PINCLS_OUTPUT;
-			printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) against pull-%s\r\n",
-			       pin, "LOW", mv1 / 1000, (mv1 % 1000) / 10, "up");
+			printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) vs pull-%s%s\r\n",
+			       pin, hh ? "HIGH" : "LOW",
+			       hh ? mv0 / 1000 : mv1 / 1000,
+			       hh ? (mv0 % 1000) / 10 : (mv1 % 1000) / 10,
+			       hh ? "down" : "up", "");
 			continue;
 		}
 		/* No drive-back on either probe: the pin follows the
@@ -897,10 +949,10 @@ static void stage3_classify(const powermap_t *m, int span,
 			printf("  PIN %2d : INPUT     follows pull\r\n", pin);
 		} else {
 			pin_class[pin] = PINCLS_NC;
-			printf("  PIN %2d : NC/TRI-ST no diode structure, follows pull\r\n", pin);
+			printf("  PIN %2d : NC/TRI-ST, follows pull\r\n", pin);
 		}
 		if (power_expired()) {
-			printf("  Power limit (%d s) - removing power.\r\n",
+			printf("  Power limit %d s - power off.\r\n",
 			       PWR_LIMIT_MS / 1000);
 			power_off();
 			return;
@@ -928,7 +980,6 @@ static void stage3_classify(const powermap_t *m, int span,
 	 * mixed per-pin levels: 47, 156, 266) stay INPUT and are
 	 * still carried by the Stage-4 tri-state rule. */
 	if (pwr_active && *n_in > 0) {
-		printf("  Enable-aware re-probe: follows-pulls pins re-probed with the inputs driven LOW, then HIGH.\r\n");
 		for (int lvl = 0; lvl <= 1 && pwr_active; lvl++) {
 			int grouped = 0;
 			for (int pin = 1; pin <= span; pin++) {
@@ -959,12 +1010,12 @@ static void stage3_classify(const powermap_t *m, int span,
 					if (was == PINCLS_INPUT) (*n_in)--;
 					(*n_out)++;
 					pin_class[pin] = PINCLS_OUTPUT;
-					printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) against pull-%s (enable-aware re-probe, group %s)\r\n",
+					printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) vs pull-%s%s\r\n",
 					       pin, hh ? "HIGH" : "LOW",
 					       hh ? mv0 / 1000 : mv1 / 1000,
 					       hh ? (mv0 % 1000) / 10 : (mv1 % 1000) / 10,
 					       hh ? "down" : "up",
-					       lvl ? "HIGH" : "LOW");
+					       lvl ? " (re-probe HIGH)" : " (re-probe LOW)");
 				} else if (was == PINCLS_INPUT) {
 					/* Still an input: restore its group
 					 * drive (the probe left it Hi-Z) so
@@ -973,13 +1024,16 @@ static void stage3_classify(const powermap_t *m, int span,
 					set_contact(c, lvl ? CHMODE_DRIVE1 : CHMODE_DRIVE0);
 				}
 				if (power_expired()) {
-					printf("  Power limit (%d s) - removing power.\r\n",
+					printf("  Power limit %d s - power off.\r\n",
 					       PWR_LIMIT_MS / 1000);
 					power_off();
 					return;
 				}
 			}
-			all_contacts_hiz();
+			/* Channels back to Hi-Z between group levels —
+			 * channels ONLY (contacts_hiz(0)): an ALL_OFF
+			 * here would cut the VCC gate mid-session. */
+			contacts_hiz(0);
 		}
 	}
 }
@@ -1122,31 +1176,14 @@ typedef struct {
  * gen_library.py). Regenerate with:
  *   (cd firmware && python3 tools/gen_library.py) */
 #define NLIB 143
-#define S4_NRES 5
+#define S4_NRES 0
 static const uint32_t S4_DICT[] = {
-	0x1B1B1910u, 0x1B1B030Au, 0x1B1B1019u, 0x1B1B0A03u,
-	0x67190418u, 0x67194618u, 0x04000000u, 0x04000400u,
-	0x00660024u, 0x04A400A4u, 0x04A40424u, 0x04A40484u,
-	0x04A404A0u, 0x20002000u, 0x20000000u, 0x18661800u,
-	0x00660002u, 0x04A40400u, 0x04A40080u, 0x04A40020u,
-	0x04A40004u, 0x15150000u, 0x0AAA0AAAu, 0x15151515u,
-	0x0AAA0000u, 0x15150411u, 0x0AAA0888u, 0x15151104u,
-	0x0AAA0222u,
 };
 static const uint8_t S4_BLOB[] = {
-	0x24, 0x25, 0x26, 0x27, 0x48, 0x2D, 0x2E, 0x4F, 0xA4, 0x10, 0x14, 0x25,
-	0x26, 0x27, 0x48, 0x83, 0x03, 0x50, 0x24, 0x00, 0x20, 0x49, 0x21, 0x4A,
-	0x22, 0x4B, 0x23, 0x4C, 0x00, 0x20, 0x51, 0x21, 0x52, 0x22, 0x53, 0x23,
-	0x54, 0x00, 0x20, 0x4C, 0x21, 0x49, 0x22, 0x4A, 0x23, 0x4B, 0x00, 0x35,
-	0x56, 0x37, 0x58, 0x39, 0x5A, 0x3B, 0x5C, 0x00,
+
 };
 static const uint8_t S4_STRS[] = {
-	0x31, 0x39, 0x33, 0x00, 0x63, 0x6F, 0x75, 0x6E, 0x74, 0x65, 0x72, 0x20,
-	0x31, 0x39, 0x33, 0x00, 0x30, 0x30, 0x00, 0x4E, 0x41, 0x4E, 0x44, 0x20,
-	0x28, 0x30, 0x30, 0x2F, 0x31, 0x33, 0x32, 0x29, 0x00, 0x30, 0x38, 0x00,
-	0x41, 0x4E, 0x44, 0x00, 0x33, 0x32, 0x00, 0x4F, 0x52, 0x00, 0x30, 0x34,
-	0x00, 0x36, 0x58, 0x20, 0x69, 0x6E, 0x76, 0x65, 0x72, 0x74, 0x65, 0x72,
-	0x00,
+
 };
 /* Packed index: S4_TUP holds the unique (in_mask,
  * out_mask) pairs; S4_TIDX[i] selects entry i's pair;
@@ -1156,7 +1193,7 @@ static const uint8_t S4_STRS[] = {
  * are indexed directly by i for those rows (stream
  * offset into S4_BLOB; packed COUNT Q pins). */
 static const uint16_t S4_TUP[] = {
-	0x6719, 0x1866, 0x1B1B, 0x04A4, 0x1515, 0x0AAA, 0x0DB6, 0x1209,
+	0x6719, 0x1866, 0x1B1B, 0x04A4, 0x0DB6, 0x1209, 0x1515, 0x0AAA,
 	0x003F, 0x7F40, 0x7637, 0x0948, 0x037F, 0x7C00, 0x7E3F, 0x0140,
 	0x1919, 0x6666, 0x3E00, 0x417F, 0x1E0F, 0x01B0, 0x7E0F, 0x0170,
 	0x0C00, 0x737F, 0x007F, 0x7F00, 0x171F, 0x08A0, 0x1C9F, 0x0320,
@@ -1178,21 +1215,21 @@ static const uint16_t S4_TUP[] = {
 	0x01BF, 0x1E00, 0x2554, 0x4A2A, 0x0063, 0x0014,
 };
 static const uint8_t S4_TIDX[] = {
-	0x00, 0x01, 0x01, 0x01, 0x02, 0x00, 0x00, 0x01, 0x03, 0x01, 0x01, 0x04,
+	0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x02, 0x03, 0x01, 0x01, 0x04,
 	0x05, 0x06, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0D, 0x0E,
 	0x0E, 0x0F, 0x10, 0x10, 0x11, 0x12, 0x13, 0x14, 0x14, 0x14, 0x05, 0x15,
 	0x16, 0x06, 0x06, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x06, 0x1C, 0x07, 0x05,
 	0x05, 0x0D, 0x0D, 0x1D, 0x1D, 0x1D, 0x1D, 0x1E, 0x1F, 0x20, 0x0F, 0x0F,
 	0x1F, 0x1F, 0x1F, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x14, 0x26,
 	0x27, 0x28, 0x28, 0x29, 0x29, 0x2A, 0x2B, 0x2C, 0x2C, 0x2C, 0x2D, 0x2D,
-	0x2E, 0x2F, 0x30, 0x2A, 0x31, 0x01, 0x02, 0x01, 0x03, 0x1F, 0x32, 0x04,
+	0x2E, 0x2F, 0x30, 0x2A, 0x31, 0x01, 0x03, 0x01, 0x02, 0x1F, 0x32, 0x04,
 	0x33, 0x34, 0x35, 0x04, 0x14, 0x36, 0x19, 0x08, 0x37, 0x38, 0x39, 0x0A,
 	0x00, 0x3A, 0x3B, 0x09, 0x09, 0x3C, 0x3D, 0x3D, 0x1F, 0x20, 0x20, 0x0F,
 	0x20, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x3D, 0x45, 0x45, 0x34,
 	0x46, 0x47, 0x48, 0x47, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4D, 0x4E,
 };
 static const uint8_t S4_FLAGS[] = {
-	0x00, 0x11, 0x12, 0x13, 0x16, 0x00, 0x00, 0x14, 0x15, 0x97, 0x98, 0x09,
+	0x00, 0x00, 0x00, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x97, 0x98, 0x09,
 	0x09, 0x09, 0x09, 0x09, 0x09, 0x89, 0x19, 0x09, 0x0A, 0x0A, 0x0A, 0x19,
 	0x19, 0x19, 0x19, 0x19, 0x19, 0x09, 0x09, 0x09, 0x09, 0x89, 0x09, 0x09,
 	0x19, 0x09, 0x09, 0x19, 0x09, 0x09, 0x89, 0x09, 0x09, 0x89, 0x89, 0x89,
@@ -1206,11 +1243,8 @@ static const uint8_t S4_FLAGS[] = {
 	0x0A, 0x39, 0x39, 0x39, 0x49, 0x49, 0x49, 0x19, 0x59, 0x59, 0xAA,
 };
 static const uint16_t S4_MOFF[] = {
-	0x0000, 0x0014, 0x001D, 0x0026, 0x002F,
 };
 static const uint32_t S4_QPACK[] = {
-	0x00039843u, 0x00000000u, 0x00000000u, 0x00000000u,
-	0x00000000u,
 };
 /* ==== END GENERATED LIBRARY DATA ==== */
 
@@ -1409,14 +1443,14 @@ static int s4_exec_step(const libentry_t *e, const step_t *s, int idx)
 		for (int pin = 1; pin <= 16; pin++) {
 			if (!(s->mask & PB(pin))) continue;
 			if (s4_drive(pin, (s->values & PB(pin)) != 0) < 0) {
-				printf("      step %d SET: refused/bus fault, pin %d\r\n", idx, pin);
+				printf("      step %d SET pin %d: refused/fault\r\n", idx, pin);
 				return -1;
 			}
 		}
 		return bus_fault ? -1 : 1;
 	case OP_PULSE_N:
 		if (s4_pulse(s->pin, s->cnt) < 0) {
-			printf("      step %d PULSE_N: bus fault, pin %d\r\n", idx, s->pin);
+			printf("      step %d PULSE pin %d: fault\r\n", idx, s->pin);
 			return -1;
 		}
 		return 1;
@@ -1427,7 +1461,7 @@ static int s4_exec_step(const libentry_t *e, const step_t *s, int idx)
 			int got = s4_read(pin);
 			if (bus_fault) return -1;
 			if (got != want) {
-				printf("      step %d EXPECT: pin %d = %d, want %d\r\n",
+				printf("      step %d EXPECT pin %d: %d, want %d\r\n",
 				       idx, pin, got, want);
 				return 0;
 			}
@@ -1439,7 +1473,7 @@ static int s4_exec_step(const libentry_t *e, const step_t *s, int idx)
 			int z = s4_is_z(pin);
 			if (z < 0) return -1;
 			if (!z) {
-				printf("      step %d EXPECT_Z: pin %d driven, not Z\r\n",
+				printf("      step %d EXPZ pin %d: driven\r\n",
 				       idx, pin);
 				return 0;
 			}
@@ -1456,7 +1490,7 @@ static int s4_exec_step(const libentry_t *e, const step_t *s, int idx)
 			int want = s->dir == 0 ? (prev + 1) % mod
 			                       : (prev + mod - 1) % mod;
 			if (q != want) {
-				printf("      step %d COUNT: pulse %d, Q=%d, want %d\r\n",
+				printf("      step %d COUNT p%d: Q %d, want %d\r\n",
 				       idx, i + 1, q, want);
 				return 0;
 			}
@@ -1469,7 +1503,7 @@ static int s4_exec_step(const libentry_t *e, const step_t *s, int idx)
 			prev = q;
 		}
 		if (s->exp_mod) {
-			printf("      step %d COUNT: no wrap in %d pulses (mod %d)\r\n",
+			printf("      step %d COUNT: no wrap in %d (mod %d)\r\n",
 			       idx, s->cnt, mod);
 			return 0;
 		}
@@ -1536,7 +1570,7 @@ static int s4_run_entry(const libentry_t *e)
 			return r;
 		}
 		if (power_expired()) {
-			printf("  Power limit (%d s) - removing power.\r\n",
+			printf("  Power limit %d s - power off.\r\n",
 			       PWR_LIMIT_MS / 1000);
 			power_off();
 			return -1;
@@ -1652,8 +1686,7 @@ static void stage4_identify(const powermap_t *m, int span,
 		                                         * not one pin driven */
 		eligible++;
 		if (e->steps == NULL && !s4_fetch(i, &ent)) {
-			printf("  Candidate (entry %u): library fetch failed,"
-			       " skipped.\r\n", i);
+			printf("  Candidate %u: fetch failed.\r\n", i);
 			continue;
 		}
 		printf("  Candidate: %s...\r\n", e->label);
@@ -1672,7 +1705,8 @@ static void stage4_identify(const powermap_t *m, int span,
 			 * an unconfirmed rail could be a phantom verdict.
 			 * No name is printed on the abort path. */
 			if (!gates_confirm_vcc(m, 1)) {
-				power_abort("BUS ERR - VCC lost in Stage 4; ID discarded");
+				vcc_lost_abort("Stage 4, entry identified",
+				               "BUS ERR - VCC lost in Stage 4; ID discarded");
 				return;
 			}
 			char name[128];
@@ -1738,9 +1772,9 @@ static void stage4_identify(const powermap_t *m, int span,
 		         "PLL -FINGERPRINT ONLY");
 #endif
 	} else if (!eligible)
-		printf("[SCAN] Stage 4: no entry matches the pattern.\r\n");
+		printf("[SCAN] Stage 4: no candidates.\r\n");
 	else if (!identified)
-		printf("[SCAN] Stage 4: no match - fingerprint stands.\r\n");
+		printf("[SCAN] Stage 4: no match.\r\n");
 }
 
 #ifndef DEBUG
@@ -1772,8 +1806,8 @@ static void run_powered_stages(const powermap_t *m, int span)
 	 * requirement, is the whole list of ways in. There is no
 	 * other caller of power_on(). */
 	if (!map_servable(m)) {
-		printf("[SCAN] Stage 2: SKIPPED - map \"%s\" : VCC contact %d, GND %d (fitted: VCC T1/T4/B1, GND B8/B7/B4).\r\n",
-		       m->name, m->vcc, m->gnd);
+		printf("[SCAN] Stage 2: SKIPPED - \"%s\" not servable.\r\n",
+		       m->name);
 		printf("[SCAN] No power applied.\r\n");
 		return;
 	}
@@ -1816,7 +1850,8 @@ static void run_powered_stages(const powermap_t *m, int span)
 			 * storm can do it) would otherwise let us report
 			 * classifications measured on an unpowered chip. */
 			if (!gates_confirm_vcc(m, 1)) {
-				power_abort("BUS ERR - VCC lost while powered; discarded");
+				vcc_lost_abort("after Stage 3 + family test",
+				               "BUS ERR - VCC lost while powered; discarded");
 			} else {
 				/* Stage 4 in the same powered session, gated
 				 * by the re-confirmed rail like everything
@@ -1852,7 +1887,6 @@ static void run_powered_stages(const powermap_t *m, int span)
 			}
 		}
 	}
-	printf("[SCAN] ends at Stage 4 (all 6 power gates fitted).\r\n");
 }
 
 /*
@@ -1897,11 +1931,10 @@ static void analyze_and_report(void)
 	}
 
 	if (bus_fault) {
-		printf("[SCAN] BUS ERR - no slave response; aborted.\r\n");
+		printf("[SCAN] BUS ERR - no slave response.\r\n");
 		return;
 	}
 	if (pop_count == 0) {
-		printf("  No clamps measured on any contact.\r\n");
 		printf("[SCAN] No chip detected (empty socket).\r\n");
 		return;
 	}
@@ -1972,21 +2005,21 @@ static void analyze_and_report(void)
 		int pr = log_pin(hit, ev[i].r, span);
 		int px = log_pin(hit, ev[i].x, span);
 		if (pr < 0 || px < 0) continue;
-		printf("  Return pin %d (%s test): pin %d clamps @ %d.%02d V -> diode to pin %d's rail\r\n",
+		printf("  Return %d (%s): pin %d clamps @ %d.%02d V -> pin %d rail\r\n",
 		           pr, ev[i].test ? "GND" : "VCC", px,
 		           ev[i].mv / 1000, (ev[i].mv % 1000) / 10, pr);
 	}
 	if (gnd_node)
-		printf("  %s-rail common node : pin %d  (%d of %d pins clamp to it)\r\n",
+		printf("  %s-rail common node : pin %d  (%d of %d pins)\r\n",
 		           "Lower", log_pin(hit, gnd_node, span), gnd_cnt[gnd_node], pop_count - 1);
 	else
-		printf("  %s-rail common node : none found  (0 of %d pins clamp to it)\r\n",
+		printf("  %s-rail common node : none (0 of %d pins)\r\n",
 		           "Lower", pop_count - 1);
 	if (vcc_node)
-		printf("  %s-rail common node : pin %d  (%d of %d pins clamp to it)\r\n",
+		printf("  %s-rail common node : pin %d  (%d of %d pins)\r\n",
 		           "Upper", log_pin(hit, vcc_node, span), vcc_cnt[vcc_node], pop_count - 1);
 	else
-		printf("  %s-rail common node : none found  (0 of %d pins clamp to it)\r\n",
+		printf("  %s-rail common node : none (0 of %d pins)\r\n",
 		           "Upper", pop_count - 1);
 	printf("  Populated contacts     : %d (DIP-%d span)\r\n", pop_count, span);
 
@@ -2018,13 +2051,13 @@ static void analyze_and_report(void)
 	if (vcc_node)
 		printf("  %s detected on PIN %d\r\n", "VCC", log_pin(hit, vcc_node, span));
 	else
-		printf("  VCC node: none found (no VCC diode)\r\n");
+		printf("  VCC node: none found\r\n");
 
 	if (hit) {
 		if (provisional)
-			printf("  Map = \"%s\" - GND-only match (TTL-type pattern).\r\n", hit->name);
+			printf("  Map = \"%s\" - GND-only (TTL-type).\r\n", hit->name);
 		else
-			printf("  Map = \"%s\" - exact match, no conflicts.\r\n", hit->name);
+			printf("  Map = \"%s\" - exact match.\r\n", hit->name);
 		/* A qualifying match is the only door into the powered
 		 * stages; run_powered_stages itself refuses maps the
 		 * fitted gates cannot serve. */
@@ -2050,7 +2083,7 @@ static void do_scan(const char *trigger)
 #ifndef DEBUG
 	ui_scan_start();
 #endif
-	printf("\r\n[SCAN] %s - starting identification.\r\n", trigger);
+	printf("\r\n[SCAN] %s - identifying.\r\n", trigger);
 	printf("[SCAN] Stage 0: unpowered census\r\n");
 #ifndef DEBUG
 	ui_note("STAGE 0: CENSUS");
@@ -2083,35 +2116,26 @@ int main(void)
 
 	int boot_power_ok = 1; /* cleared if the slave's VCC gates
 	                        * cannot be confirmed OFF at boot */
-	printf("\r\n[BOOT] Master ready: CH32V003 @ 48 MHz.\r\n");
-	printf("[BOOT] Slave check ... ");
+	printf("\r\n[BOOT] Master ready.\r\n");
 	frame_t f;
 	if (bus_cmd(CMD_PING, NULL, 0, &f) && f.len >= 1 && f.payload[0] == BUS_ACK) {
-		printf("PING -> ACK\r\n[BOOT] Slave ready.\r\n");
+		printf("PING -> ACK\r\n");
 		/* Relay the slave's own status report to SWIO (the slave
 		 * never prints; the master relays everything it says). */
 		frame_t p;
 		if (bus_cmd(CMD_POLL, NULL, 0, &p) && p.len >= 1) {
-			int pressed = p.payload[0] & 1;
-			(void)pressed; /* read only by the console lines below */
-			if (p.len >= 2) {
-				uint8_t st = p.payload[1];
-				(void)st; /* read only by the console line below */
-				printf("[BOOT] Slave via POLL: %s, %s%s.\r\n",
-				       (st & POLL_STATUS_HIZ) ? "channels safe" : "channels NOT all Hi-Z",
-				       pressed ? "button PRESSED" : "button released",
-				       (st & POLL_STATUS_WDTRIP) ? ", watchdog tripped" : "");
-			} else {
-				printf("[BOOT] Slave via POLL: %s (no status).\r\n",
-				       pressed ? "button PRESSED" : "button released");
-			}
+			/* Raw bytes, decoded like the VCC-lost line:
+			 * payload[0] bit0 = button, payload[1] = the
+			 * POLL_STATUS_* bits (bus.h). */
+			printf("[BOOT] Slave POLL: btn %d, status 0x%02X.\r\n",
+			       p.payload[0] & 1,
+			       p.len >= 2 ? p.payload[1] : 0);
 		} else {
-			printf("[BOOT] Slave: POLL not answered.\r\n");
+			printf("[BOOT] Slave: POLL failed.\r\n");
 		}
 	} else {
-		printf("NO RESPONSE (check PC6 wire and slave power).\r\n");
+		printf("NO RESPONSE (check PC6 wire / slave power).\r\n");
 	}
-	printf("[BOOT] Gates: VCC T1 (slave PC0), T4 (slave PD0), B1 (master PC0); GND B8 (PD0), B7 (PC3), B4 (PC5); all OFF.\r\n");
 	/* Gate sanity at boot, fail closed: note whether either of
 	 * the slave's VCC gates reports ON, then ALWAYS send
 	 * ALL_OFF and require positive proof — a POLL reply with
@@ -2126,7 +2150,7 @@ int main(void)
 		int was_on = bus_cmd(CMD_POLL, NULL, 0, &g) && g.len >= 2 &&
 		             (g.payload[1] & (POLL_STATUS_VCC_ON | POLL_STATUS_VCC13_ON));
 		if (was_on)
-			printf("[BOOT] WARNING: slave VCC gate ON at boot - sending ALL_OFF.\r\n");
+			printf("[BOOT] WARNING: slave VCC gate ON at boot.\r\n");
 		bus_cmd(CMD_ALL_OFF, NULL, 0, NULL);
 		if (!bus_cmd(CMD_POLL, NULL, 0, &g) || g.len < 2 ||
 		    (g.payload[1] & (POLL_STATUS_VCC_ON | POLL_STATUS_VCC13_ON))) {
@@ -2138,7 +2162,7 @@ int main(void)
 	/* No auto-scan (owner's call): boot only proves the gates
 	 * are safe; a scan runs when the button says so. */
 	if (boot_power_ok)
-		printf("[SCAN] Ready - press the button to start a scan.\r\n");
+		printf("[SCAN] Ready.\r\n");
 
 	int btn_armed = 0; /* set once the button has been seen
 	                    * released; a scan needs a fresh

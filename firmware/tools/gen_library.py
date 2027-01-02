@@ -108,7 +108,20 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from library_def import ENTRIES  # noqa: E402
 
-MASTER_KEEP = {"193", "00", "32"}  # bench re-test entries stay local
+# Residency policy (fit pass, 2027-01-01): NOTHING is master-
+# resident. The gate-residency squeeze (MASTER_KEEP + the pass-2
+# gate budget below) saved the master ~470 B of proxy while the
+# console (DEBUG) build still fit; the 6-gate session grew the
+# console build to 17,940 B of 16,384 on the owner's GCC build,
+# and the console build is the bench instrument — a build that
+# cannot flash cannot test anything. CMD_FETCH is bench-proven
+# (the 11-run session), so every entry is fetched from the
+# slave like the other 138 always were. Cost on the slave,
+# measured at the change: records 10,581 -> 10,739 B (+158;
+# the form-P pool absorbs most of the five entries' pairs).
+# To re-squeeze, restore MASTER_KEEP / the budget and
+# regenerate — and re-check the console build's FLASH line.
+MASTER_KEEP = set()  # fit pass: no forced residents (see above)
 # Logic gates, in the order they earn master residency (pass 2):
 # the quad/hex basics first, then the rest of the gate class —
 # AND/OR/NAND/NOR/XOR/XNOR/AOI/inverter/buffer parts. Decoders,
@@ -122,14 +135,12 @@ GATE_PRIORITY = [
 ]
 # Master data growth budget for pass 2, in bytes of (dictionary +
 # streams + strings + moff) over the forced-resident baseline.
-# Calibrated on the compiled object totals (.text + .rodata +
-# .rodata.str1.1 + .rodata.cst8, clang proxy): at the baseline the
-# console (DEBUG) object is 16,378 B and the product (OLED) object
-# is 15,635 B, and object growth tracks data growth 1:1 (measured
-# +93 B data -> +92 B object; +129 B data -> +128 B object). The
-# console cap of 16,500 B leaves 122 B, so data growth is capped
-# at 123 B; the product cap of 16,200 B (566 B) is not binding.
-MASTER_DATA_GROWTH_BUDGET = 123
+# Zero since the 2027-01-01 fit pass (see MASTER_KEEP above):
+# no gate earns residency while the console build is the tight
+# one. The calibration history is kept for the day this is
+# revisited: object growth tracks data growth 1:1 (measured
+# +93 B data -> +92 B object; +129 B data -> +128 B object).
+MASTER_DATA_GROWTH_BUDGET = 0
 FETCH_IMG_MAX = 320                # master RAM fetch buffer (main.c)
 FETCH_MAX_PAIRS = 56               # master RAM pair table (main.c)
 
