@@ -319,7 +319,7 @@ ENTRIES = [
          EXP(M(1,4,10,13), M(4)),
      ]),
     # 04
-    ("INV", "04", "hex inverter", 1,
+    ("INV", "04", "6X inverter", 1,
      M(1,3,5,9,11,13), M(2,4,6,8,10,12), None, False, [
          SET(M(1,3,5,9,11,13), M()),
          EXP(M(2,4,6,8,10,12), M(2,4,6,8,10,12)),
@@ -397,7 +397,7 @@ ENTRIES = [
      ]),
     # 157 — quad 2-to-1 mux, non-inverting (TI SCHS153C).
     # S=1; ch1 2/3->4, ch2 5/6->7, ch3 11/10->9, ch4 14/13->12; /E=15.
-    ("PART", "157", "quad 2-to-1 mux", 0,
+    ("PART", "157", "4X 2-to-1 mux", 0,
      M(1,2,3,5,6,10,11,13,14,15), M(4,7,9,12), None, False, [
          SET(M(1,2,3,5,6,10,11,13,14,15), M(2,6,11,13,15)),
          EXP(M(4,7,9,12), M()),
@@ -499,7 +499,7 @@ ENTRIES = [
      ]),
     # 175 — quad D FF, common clock + async clear (TI SCLS299F).
     # /CLR1 1Q2 /1Q3 1D4 2D5 /2Q6 2Q7 CLK9 3Q10 /3Q11 3D12 4D13 /4Q14 4Q15.
-    ("PART", "175", "quad D flip-flop", 0,
+    ("PART", "175", "4X D flip-flop", 0,
      M(1,4,5,9,12,13), M(2,3,6,7,10,11,14,15), None, False, [
          SET(M(1,4,5,9,12,13), M()),
          EXP(M(2,3,6,7,10,11,14,15), M(3,6,11,14)),
@@ -554,7 +554,7 @@ ENTRIES = [
      ]),
     # 74 — dual D FF with async preset/clear, DIP-14 (TI SCLS094F).
     # /1CLR1 1D2 1CLK3 /1PRE4 1Q5 /1Q6 /2Q8 2Q9 /2PRE10 2CLK11 2D12 /2CLR13.
-    ("PART", "74", "dual D flip-flop", 1,
+    ("PART", "74", "2X D flip-flop", 1,
      M(1,2,3,4,10,11,12,13), M(5,6,8,9), None, False, [
          SET(M(1,2,3,4,10,11,12,13), M(4,10)),
          EXP(M(5,6,8,9), M(6,8)),
@@ -583,7 +583,7 @@ ENTRIES = [
     # (Nexperia 74HC112 Rev. 3). 1CLK1 1K2 1J3 /1PRE4 1Q5 /1Q6
     # /2Q7 2Q9 /2PRE10 2J11 2K12 2CLK13 /2CLR14 /1CLR15.
     # (Both-LOW preset+clear state is vendor-undetermined: unused.)
-    ("PART", "112", "dual JK flip-flop", 0,
+    ("PART", "112", "2X JK flip-flop", 0,
      M(1,2,3,4,10,11,12,13,14,15), M(5,6,7,9), None, False, [
          SET(M(1,2,3,4,10,11,12,13,14,15), M(4,10)),
          EXP(M(5,6,7,9), M(6,7)),
@@ -727,24 +727,24 @@ ENTRIES = [
      ]),
     # ---- Batch B (74 series, combinational) ----
     # 10 — triple 3-input NAND, DIP-14 (TI SCLS083).
-    gate_entry("PART", "10", "triple 3-in NAND", 1,
+    gate_entry("PART", "10", "3X 3-in NAND", 1,
                [((1, 2, 13), 12), ((3, 4, 5), 6), ((9, 10, 11), 8)],
                lambda b: 0 if all(b) else 1),
     # 27 — triple 3-input NOR, same pinout as 10 (Nexperia 74HC27).
-    gate_entry("PART", "27", "triple 3-in NOR", 1,
+    gate_entry("PART", "27", "3X 3-in NOR", 1,
                [((1, 2, 13), 12), ((3, 4, 5), 6), ((9, 10, 11), 8)],
                lambda b: 0 if any(b) else 1),
     # 4075 — triple 3-input OR; gate 2 straddles the package
     # (Nexperia 74HC4075): gates 3,4,5->6 / 1,2,8->9 / 11,12,13->10.
-    gate_entry("PART", "4075", "triple 3-in OR", 1,
+    gate_entry("PART", "4075", "3X 3-in OR", 1,
                [((3, 4, 5), 6), ((1, 2, 8), 9), ((11, 12, 13), 10)],
                lambda b: 1 if any(b) else 0),
     # 20 — dual 4-input NAND, DIP-14, NC 3/11 (TI SN74HC20).
-    gate_entry("PART", "20", "dual 4-in NAND", 1,
+    gate_entry("PART", "20", "2X 4-in NAND", 1,
                [((1, 2, 4, 5), 6), ((9, 10, 12, 13), 8)],
                lambda b: 0 if all(b) else 1),
     # 21 — dual 4-input AND, same pinout as 20 (TI SCLS087).
-    gate_entry("PART", "21", "dual 4-in AND", 1,
+    gate_entry("PART", "21", "2X 4-in AND", 1,
                [((1, 2, 4, 5), 6), ((9, 10, 12, 13), 8)],
                lambda b: 1 if all(b) else 0),
     # 30 — single 8-input NAND, DIP-14, NC 9/10/13 (TI SN74HC30).
@@ -811,7 +811,7 @@ ENTRIES = [
     # 139 — dual 2-to-4 decoder, outputs active LOW (TI CD74HC139).
     # S1: /E1 A0=2 A1=3, Y0..Y3=4,5,6,7. S2: /E15 A0=14 A1=13,
     # Y0..Y3=12,11,10,9.
-    ("PART", "139", "dual 2-to-4 decoder /4556", 0,
+    ("PART", "139", "2X 2-to-4 decoder /4556", 0,
      M(1,2,3,13,14,15), M(4,5,6,7,9,10,11,12), None, False, [
          SET(M(1,2,3,13,14,15), M(1,15)),
          EXP(M(4,5,6,7,9,10,11,12), M(4,5,6,7,9,10,11,12)),
@@ -836,7 +836,7 @@ ENTRIES = [
     # section 1 data 1C=1 (active H), strobe /1G=2; section 2 data
     # /2C=15 (active L), strobe /2G=14 (ST M74HC155).
     # 1Y0..Y3 = 7,6,5,4; 2Y0..Y3 = 9,10,11,12.
-    ("PART", "155", "dual 2-to-4 demux", 0,
+    ("PART", "155", "2X 2-to-4 demux", 0,
      M(1,2,3,13,14,15), M(4,5,6,7,9,10,11,12), None, False, [
          SET(M(1,2,3,13,14,15), M(1,2,14)),
          EXP(M(4,5,6,7,9,10,11,12), M(4,5,6,7,9,10,11,12)),
@@ -866,7 +866,7 @@ ENTRIES = [
     # Stage-4 read path has no pull-up, so an off OD output is
     # indistinguishable from Z — and that is exactly what the
     # vectors assert).
-    ("PART", "156", "dual demux, open-drain", 0,
+    ("PART", "156", "2X demux, open-drain", 0,
      M(1,2,3,13,14,15), M(4,5,6,7,9,10,11,12), None, True, [
          SET(M(1,2,3,13,14,15), M(1,2,14)),
          EXPZ(M(4,5,6,7,9,10,11,12)),
@@ -895,7 +895,7 @@ ENTRIES = [
      ]),
     # 158 — quad 2-to-1 mux, INVERTING (Nexperia 74HC158); same
     # pinout as 157; /E=H forces all Y=H.
-    ("PART", "158", "quad 2-to-1 mux, inv", 0,
+    ("PART", "158", "4X 2-to-1 mux, inv", 0,
      M(1,2,3,5,6,10,11,13,14,15), M(4,7,9,12), None, False, [
          SET(M(1,2,3,5,6,10,11,13,14,15), M(2,6,11,13,15)),
          EXP(M(4,7,9,12), M(4,7,9,12)),
@@ -914,7 +914,7 @@ ENTRIES = [
     # L1 (2,3 / 1 / 4), L2 (6 / 5 / 7), L3 (11,12 / 10 / 9),
     # L4 (15 / 14 / 13). Both-LOW release order is undefined and
     # is not asserted; the both-LOW state itself (Q=H) is.
-    ("PART", "279", "quad SR latch", 0,
+    ("PART", "279", "4X SR latch", 0,
      M(1,2,3,5,6,10,11,12,14,15), M(4,7,9,13), None, False, [
          SET(M(1,2,3,5,6,10,11,12,14,15), M(2,3,6,11,12,15)),
          EXP(M(4,7,9,13), M()),
@@ -1078,7 +1078,7 @@ ENTRIES = [
          EXP(M(13), M()),
      ]),
     # 174 — hex D flip-flop (the bench-proven fingerprint part).
-    ("PART", "174", "hex D flip-flop", 0,
+    ("PART", "174", "6X D flip-flop", 0,
      M(1,3,4,6,9,11,13,14), M(2,5,7,10,12,15), None, False, [
          SET(M(1,3,4,6,9,11,13,14), M()),
          EXP(M(2,5,7,10,12,15), M()),
@@ -1096,7 +1096,7 @@ ENTRIES = [
          EXP(M(2,5,7,10,12,15), M()),
      ]),
     # 173 — quad D register, tri-state outputs, CLR active HIGH.
-    ("PART", "173", "quad D register tri /4076", 0,
+    ("PART", "173", "4X D register tri /4076", 0,
      M(1,2,7,9,10,11,12,13,14,15), M(3,4,5,6), None, True, [
          SET(M(1,2,7,9,10,11,12,13,14,15), M(15)),
          EXP(M(3,4,5,6), M()),
@@ -1205,7 +1205,7 @@ ENTRIES = [
          EXPZ(M(5,6)),
      ]),
     # 253 — dual 4-to-1 mux, tri-state, common selects (TI SN74HC253).
-    ("PART", "253", "dual 4-to-1 mux, tri", 0,
+    ("PART", "253", "2X 4-to-1 mux, tri", 0,
      M(1,2,3,4,5,6,10,11,12,13,14,15), M(7,9), None, True, [
          SET(M(1,2,3,4,5,6,10,11,12,13,14,15), M(1,15)),
          EXPZ(M(7,9)),
@@ -1250,7 +1250,7 @@ ENTRIES = [
     # CD40257B is pin- and function-identical (the CD-series
     # counterpart of the 74257) -> folded into this entry,
     # its number carried in the label.
-    ("PART", "257", "quad mux tri /40257", 0,
+    ("PART", "257", "4X mux tri /40257", 0,
      M(1,2,3,5,6,10,11,13,14,15), M(4,7,9,12), None, True, [
          SET(M(1,2,3,5,6,10,11,13,14,15), M(2,6,11,13,15)),
          EXPZ(M(4,7,9,12)),
@@ -1266,7 +1266,7 @@ ENTRIES = [
          EXPZ(M(4,7,9,12)),
      ]),
     # 258 — 257 with inverting outputs.
-    ("PART", "258", "quad mux tri, inv", 0,
+    ("PART", "258", "4X mux tri, inv", 0,
      M(1,2,3,5,6,10,11,13,14,15), M(4,7,9,12), None, True, [
          SET(M(1,2,3,5,6,10,11,13,14,15), M(2,6,11,13,15)),
          EXPZ(M(4,7,9,12)),
@@ -1376,7 +1376,7 @@ ENTRIES = [
          EXP(M(9,10,11,12,13,14,15), M(9,10,11,12,13,14,15)),
      ]),
     # 365/366 — hex buffers, COMMON enables (both /OE must be LOW).
-    ("PART", "365", "hex buffer, tri", 0,
+    ("PART", "365", "6X buffer, tri", 0,
      M(1,2,4,6,10,12,14,15), M(3,5,7,9,11,13), None, True, [
          SET(M(1,2,4,6,10,12,14,15), M(1,15)),
          EXPZ(M(3,5,7,9,11,13)),
@@ -1393,7 +1393,7 @@ ENTRIES = [
          SET(M(1,15), M(1,15)),
          EXPZ(M(3,5,7,9,11,13)),
      ]),
-    ("PART", "366", "hex buffer inv, tri", 0,
+    ("PART", "366", "6X buffer inv, tri", 0,
      M(1,2,4,6,10,12,14,15), M(3,5,7,9,11,13), None, True, [
          SET(M(1,2,4,6,10,12,14,15), M(1,15)),
          EXPZ(M(3,5,7,9,11,13)),
@@ -1412,7 +1412,7 @@ ENTRIES = [
      ]),
     # 367/368 — hex buffers, SPLIT enables (/OE1: gates 1-4,
     # /OE2: gates 5-6).
-    ("PART", "367", "hex buffer tri split", 0,
+    ("PART", "367", "6X buffer tri split", 0,
      M(1,2,4,6,10,12,14,15), M(3,5,7,9,11,13), None, True, [
          SET(M(1,2,4,6,10,12,14,15), M(1,15)),
          EXPZ(M(3,5,7,9,11,13)),
@@ -1429,7 +1429,7 @@ ENTRIES = [
          SET(M(1,15), M(1,15)),
          EXPZ(M(3,5,7,9,11,13)),
      ]),
-    ("PART", "368", "hex buf inv tri spl", 0,
+    ("PART", "368", "6X buf inv tri spl", 0,
      M(1,2,4,6,10,12,14,15), M(3,5,7,9,11,13), None, True, [
          SET(M(1,2,4,6,10,12,14,15), M(1,15)),
          EXPZ(M(3,5,7,9,11,13)),
@@ -1448,7 +1448,7 @@ ENTRIES = [
      ]),
     # 393 — dual 4-bit ripple counter, DIP-14, falling-edge
     # clocks, CLR active HIGH async (TI SN74HC393).
-    ("PART", "393", "dual 4-bit counter", 1,
+    ("PART", "393", "2X 4-bit counter", 1,
      M(1,2,12,13), M(3,4,5,6,8,9,10,11), (3,4,5,6), False, [
          SET(M(1,2,12,13), M(2,12)),
          EXP(M(3,4,5,6,8,9,10,11), M()),
@@ -1467,44 +1467,44 @@ ENTRIES = [
     # ---- Batch B-CD (combinational + latches) ----
     # CD4011B quad NAND on the CD layout; CD4093B (Schmitt NAND)
     # is vector-identical on the same layout -> twin entry.
-    gate_entry("CD", "4011", "quad NAND (4011/4093)", 1,
+    gate_entry("CD", "4011", "4X NAND (4011/4093)", 1,
                [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                lambda b: 0 if all(b) else 1),
     # CD4012B dual 4-input NAND (NC 6, 8).
-    gate_entry("CD", "4012", "dual 4-in NAND", 1,
+    gate_entry("CD", "4012", "2X 4-in NAND", 1,
                [((2, 3, 4, 5), 1), ((9, 10, 11, 12), 13)],
                lambda b: 0 if all(b) else 1),
     # CD4023B triple 3-input NAND; gate 1 straddles the package.
-    gate_entry("CD", "4023", "triple 3-in NAND", 1,
+    gate_entry("CD", "4023", "3X 3-in NAND", 1,
                [((1, 2, 8), 9), ((3, 4, 5), 6), ((11, 12, 13), 10)],
                lambda b: 0 if all(b) else 1),
     # CD4025B triple 3-input NOR, same pinout as CD4023B.
-    gate_entry("CD", "4025", "triple 3-in NOR", 1,
+    gate_entry("CD", "4025", "3X 3-in NOR", 1,
                [((1, 2, 8), 9), ((3, 4, 5), 6), ((11, 12, 13), 10)],
                lambda b: 0 if any(b) else 1),
     # CD4030B quad XOR; CD4070B is the same function and pinout
     # -> twin entry.
-    gate_entry("CD", "4030", "quad XOR (4030/4070)", 1,
+    gate_entry("CD", "4030", "4X XOR (4030/4070)", 1,
                [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                lambda b: b[0] ^ b[1]),
     # CD4071B quad OR, CD layout.
-    gate_entry("CD", "4071", "quad OR", 1,
+    gate_entry("CD", "4071", "4X OR", 1,
                [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                lambda b: 1 if any(b) else 0),
     # CD4077B quad XNOR, CD layout.
-    gate_entry("CD", "4077", "quad XNOR", 1,
+    gate_entry("CD", "4077", "4X XNOR", 1,
                [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                lambda b: 1 - (b[0] ^ b[1])),
     # CD4081B quad AND, CD layout.
-    gate_entry("CD", "4081", "quad AND", 1,
+    gate_entry("CD", "4081", "4X AND", 1,
                [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                lambda b: 1 if all(b) else 0),
     # CD4082B dual 4-input AND, CD4012B pinout.
-    gate_entry("CD", "4082", "dual 4-in AND", 1,
+    gate_entry("CD", "4082", "2X 4-in AND", 1,
                [((2, 3, 4, 5), 1), ((9, 10, 11, 12), 13)],
                lambda b: 1 if all(b) else 0),
     # CD4085B dual 2-wide AOI with per-gate INHIBIT.
-    ("CD", "4085", "dual AOI + inhibit", 1,
+    ("CD", "4085", "2X AOI + inhibit", 1,
      M(1,2,5,6,8,9,10,11,12,13), M(3,4), None, False, [
          SET(M(1,2,5,6,8,9,10,11,12,13), M()),
          EXP(M(3,4), M(3,4)),
@@ -1557,7 +1557,7 @@ ENTRIES = [
          EXP(M(3), M(3)),
      ]),
     # CD4041B quad true/complement buffer, DIP-14.
-    ("CD", "4041", "quad true/comp buffer", 1,
+    ("CD", "4041", "4X true/comp buffer", 1,
      M(3,4,10,11), M(1,2,5,6,8,9,12,13), None, False, [
          SET(M(3,4,10,11), M()),
          EXP(M(1,2,5,6,8,9,12,13), M(2,5,9,12)),
@@ -1574,7 +1574,7 @@ ENTRIES = [
      ]),
     # CD4013B dual D flip-flop, DIP-14; async SET/RESET active
     # HIGH; the SET+RESET state (Q and /Q both HIGH) is not used.
-    ("CD", "4013", "dual D flip-flop", 1,
+    ("CD", "4013", "2X D flip-flop", 1,
      M(3,4,5,6,8,9,10,11), M(1,2,12,13), None, False, [
          SET(M(3,4,5,6,8,9,10,11), M(6,8)),
          EXP(M(1,2,12,13), M(1,13)),
@@ -1629,7 +1629,7 @@ ENTRIES = [
     # CD4555B dual 1-of-4 decoder, outputs active HIGH.
     # (CD4556B is vector-identical to the 74HC139 entry and is
     # covered by that twin's label.)
-    ("CD", "4555", "dual 1-of-4 decoder", 0,
+    ("CD", "4555", "2X 1-of-4 decoder", 0,
      M(1,2,3,13,14,15), M(4,5,6,7,9,10,11,12), None, False, [
          SET(M(1,2,3,13,14,15), M(1,15)),
          EXP(M(4,5,6,7,9,10,11,12), M()),
@@ -1652,7 +1652,7 @@ ENTRIES = [
      ]),
     # ---- Batch B-CD (sequential) ----
     # CD4015B dual 4-bit SIPO shift registers, async RESET HIGH.
-    ("CD", "4015", "dual 4-bit shift reg", 0,
+    ("CD", "4015", "2X 4-bit shift reg", 0,
      M(1,6,7,9,14,15), M(2,3,4,5,10,11,12,13), None, False, [
          SET(M(1,6,7,9,14,15), M(6,14)),
          EXP(M(2,3,4,5,10,11,12,13), M()),
@@ -1947,7 +1947,7 @@ ENTRIES = [
      ]),
     # CD4518B dual BCD counter (clock on rising CLK with ENABLE
     # HIGH, or on falling ENABLE with CLK HIGH).
-    ("CD", "4518", "dual BCD counter", 0,
+    ("CD", "4518", "2X BCD counter", 0,
      M(1,2,3,9,10,15), M(4,5,6,7,11,12,13,14), None, False, [
          SET(M(1,2,3,9,10,15), M(3,15)),
          EXP(M(4,5,6,7,11,12,13,14), M()),
@@ -1976,7 +1976,7 @@ ENTRIES = [
          SET(M(15), M()),
      ]),
     # CD4520B: binary sibling of the CD4518B.
-    ("CD", "4520", "dual binary counter", 0,
+    ("CD", "4520", "2X binary counter", 0,
      M(1,2,3,9,10,15), M(4,5,6,7,11,12,13,14), None, False, [
          SET(M(1,2,3,9,10,15), M(3,15)),
          EXP(M(4,5,6,7,11,12,13,14), M()),
@@ -2006,7 +2006,7 @@ ENTRIES = [
      ]),
     # CD4042B quad level-sensitive D latch, common CLOCK and
     # POLARITY: transparent while CLOCK == POLARITY.
-    ("CD", "4042", "quad D latch", 0,
+    ("CD", "4042", "4X D latch", 0,
      M(4,5,6,7,13,14), M(1,2,3,9,10,11,12,15), None, False, [
          SET(M(4,5,6,7,13,14), M()),
          EXP(M(1,2,3,9,10,11,12,15), M(3,9,12,15)),
@@ -2027,7 +2027,7 @@ ENTRIES = [
      ]),
     # CD4043B quad NOR R/S latch, tri-state outputs, common
     # ENABLE (HIGH drives). R dominates at S=R=1 (not asserted).
-    ("CD", "4043", "quad SR latch, tri", 0,
+    ("CD", "4043", "4X SR latch, tri", 0,
      M(3,4,5,6,7,11,12,14,15), M(1,2,9,10), None, True, [
          SET(M(3,4,5,6,7,11,12,14,15), M(3,5,7,11,15)),
          EXP(M(1,2,9,10), M()),
@@ -2059,7 +2059,7 @@ ENTRIES = [
          SET(M(15), M()),
      ]),
     # CD4044B quad NAND R/S latch (active-LOW S/R), tri-state.
-    ("CD", "4044", "quad SR latch tri, AL", 0,
+    ("CD", "4044", "4X SR latch tri, AL", 0,
      M(3,4,5,6,7,11,12,14,15), M(1,9,10,13), None, True, [
          SET(M(3,4,5,6,7,11,12,14,15), M(5)),
          EXP(M(1,9,10,13), M()),
@@ -2130,7 +2130,7 @@ ENTRIES = [
      ]),
     # CD4502B strobed hex inverter, tri-state: OUTPUT DISABLE
     # (pin 4) wins over INHIBIT (pin 12, forces LOW) over NOT D.
-    ("CD", "4502", "hex inverter, strobed", 0,
+    ("CD", "4502", "6X inverter, strobed", 0,
      M(1,3,4,6,10,12,13,15), M(2,5,7,9,11,14), None, True, [
          SET(M(1,3,4,6,10,12,13,15), M(4)),
          EXPZ(M(2,5,7,9,11,14)),
@@ -2156,16 +2156,16 @@ ENTRIES = [
                   lambda b: 0 if all(b) else 1),
     # 05 — hex inverter, OPEN-DRAIN outputs, 04 layout
     # (74HC05: Y = NOT A, released when A is LOW).
-    od_gate_entry("PART", "05", "hex inverter, open-drain", 1,
+    od_gate_entry("PART", "05", "6X inverter, open-drain", 1,
                   [((1,), 2), ((3,), 4), ((5,), 6), ((9,), 8),
                    ((11,), 10), ((13,), 12)],
                   lambda b: 1 - b[0]),
     # 09 — quad 2-input AND, OPEN-DRAIN outputs, quad layout.
-    od_gate_entry("PART", "09", "quad AND, open-drain", 1,
+    od_gate_entry("PART", "09", "4X AND, open-drain", 1,
                   [((1, 2), 3), ((4, 5), 6), ((9, 10), 8), ((12, 13), 11)],
                   lambda b: 1 if all(b) else 0),
     # 33 — quad 2-input NOR, OPEN-DRAIN outputs, 02 layout.
-    od_gate_entry("PART", "33", "quad NOR, open-drain", 1,
+    od_gate_entry("PART", "33", "4X NOR, open-drain", 1,
                   [((2, 3), 1), ((5, 6), 4), ((8, 9), 10), ((11, 12), 13)],
                   lambda b: 0 if any(b) else 1),
     # 266 — quad 2-input XNOR, OPEN-DRAIN outputs. Note the
@@ -2176,13 +2176,13 @@ ENTRIES = [
     # is the 7266. A push-pull part would fail the EXPZ
     # checks closed — no name — the accepted 156/47
     # trade-off.)
-    od_gate_entry("PART", "266", "quad XNOR, open-drain", 1,
+    od_gate_entry("PART", "266", "4X XNOR, open-drain", 1,
                   [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                   lambda b: 1 - (b[0] ^ b[1])),
     # 260 — dual 5-input NOR, DIP-14 (catalogue pin list;
     # LS-only in practice — no HC260 datasheet exists).
     # Reduced combos: all-0, each single input, all-1.
-    gate_entry("PART", "260", "dual 5-in NOR", 1,
+    gate_entry("PART", "260", "2X 5-in NOR", 1,
                [((1, 2, 3, 12, 13), 5), ((4, 8, 9, 10, 11), 6)],
                lambda b: 0 if any(b) else 1,
                combos=[0, 1, 2, 4, 8, 16, 31]),
@@ -2388,7 +2388,7 @@ ENTRIES = [
     # 375 — quad D latch with Q and /Q (Hitachi HD74HC375):
     # D = 1,7,9,15; Q = 3,5,11,13; /Q = 2,6,10,14; G12=4,
     # G34=12, enables active HIGH (transparent while HIGH).
-    ("PART", "375", "quad D latch, dual out", 0,
+    ("PART", "375", "4X D latch, dual out", 0,
      M(1,4,7,9,12,15), M(2,3,5,6,10,11,13,14), None, False, [
          SET(M(1,4,7,9,12,15), M(1,4,9,12)),
          EXP(M(2,3,5,6,10,11,13,14), M(3,6,11,14)),
@@ -2408,7 +2408,7 @@ ENTRIES = [
     # 378 — hex D flip-flop, common clock + active-LOW enable
     # (74HC378): /E=1, D = 3,4,6,11,13,14, CLK=9 (rising),
     # Q = 2,5,7,10,12,15.
-    ("PART", "378", "hex D FF, enable", 0,
+    ("PART", "378", "6X D FF, enable", 0,
      M(1,3,4,6,9,11,13,14), M(2,5,7,10,12,15), None, False, [
          SET(M(1,3,4,6,9,11,13,14), M(3,6,13)),
          PULSE(9, 1),
@@ -2426,7 +2426,7 @@ ENTRIES = [
     # 379 — quad D flip-flop with Q and /Q, common clock +
     # active-LOW enable (74HC379): /E=1, D = 4,5,12,13,
     # CLK=9 (rising), Q = 2,7,10,15, /Q = 3,6,11,14.
-    ("PART", "379", "quad D FF, dual out", 0,
+    ("PART", "379", "4X D FF, dual out", 0,
      M(1,4,5,9,12,13), M(2,3,6,7,10,11,14,15), None, False, [
          SET(M(1,4,5,9,12,13), M(4,12)),
          PULSE(9, 1),
@@ -2445,7 +2445,7 @@ ENTRIES = [
     # in practice): S=1 selects source 1 (pins 3,6,11,14) when
     # LOW, source 2 (pins 4,5,12,13) when HIGH; CLK=9 rising;
     # Q = 2,7,10,15.
-    ("PART", "399", "quad mux register", 0,
+    ("PART", "399", "4X mux register", 0,
      M(1,3,4,5,6,9,11,12,13,14), M(2,7,10,15), None, False, [
          SET(M(1,3,4,5,6,9,11,12,13,14), M(3,11)),
          PULSE(9, 1),
@@ -2463,7 +2463,7 @@ ENTRIES = [
     # 107 — dual JK flip-flop, falling edge, async reset
     # (Nexperia 74HC107): FF1 J=1 K=4 CP=12 /R=13 Q=3 /Q=2;
     # FF2 J=8 K=11 CP=9 /R=10 Q=5 /Q=6.
-    ("PART", "107", "dual JK flip-flop", 1,
+    ("PART", "107", "2X JK flip-flop", 1,
      M(1,4,8,9,10,11,12,13), M(2,3,5,6), None, False, [
          SET(M(1,4,8,9,10,11,12,13), M(9,10,12,13)),
          SET(M(13), M()),
@@ -2499,7 +2499,7 @@ ENTRIES = [
     # Q=6 /Q=7; FF2 /RD=15 J=14 /K=13 CP=12 /SD=11 Q=10 /Q=9.
     # (J, /K) at CP rising: (0,0)->0, (0,1)->hold,
     # (1,0)->toggle, (1,1)->1.
-    ("PART", "109", "dual J-/K flip-flop", 0,
+    ("PART", "109", "2X J-/K flip-flop", 0,
      M(1,2,3,4,5,11,12,13,14,15), M(6,7,9,10), None, False, [
          SET(M(1,2,3,4,5,11,12,13,14,15), M(1,11,13,15)),
          EXP(M(6,7), M(6)),
@@ -2543,7 +2543,7 @@ ENTRIES = [
     # 113 — dual JK flip-flop, falling edge, async preset only
     # (ST 74HC113): FF1 CK=1 K=2 J=3 /PR=4 Q=5 /Q=6;
     # FF2 CK=13 K=12 J=11 /PR=10 Q=9 /Q=8.
-    ("PART", "113", "dual JK, preset", 1,
+    ("PART", "113", "2X JK, preset", 1,
      M(1,2,3,4,10,11,12,13), M(5,6,8,9), None, False, [
          SET(M(1,2,3,4,10,11,12,13), M(1,10,13)),
          EXP(M(5,6), M(5)),
@@ -2635,7 +2635,7 @@ ENTRIES = [
     # CKA=15 CLR=14 QA=13 CKB=12 QB=11 QC=10 QD=9. Falling-edge
     # clocks, CLR active HIGH async; each half is /2 (CKA->QA)
     # plus /5 (CKB->QB,QC,QD).
-    ("PART", "390", "dual decade counter", 0,
+    ("PART", "390", "2X decade counter", 0,
      M(1,2,4,12,14,15), M(3,5,6,7,9,10,11,13), None, False, [
          SET(M(1,2,4,12,14,15), M(2,14)),
          EXP(M(3,5,6,7,9,10,11,13), M()),
@@ -2818,19 +2818,19 @@ ENTRIES = [
      ]),
     # ---- Batch B-CD (catalogue completion) ----
     # CD4001B quad NOR, CD quad-gate layout (map 1).
-    gate_entry("CD", "4001", "quad NOR", 1,
+    gate_entry("CD", "4001", "4X NOR", 1,
                [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                lambda b: 0 if any(b) else 1),
     # CD4002B dual 4-input NOR, CD4012B pinout.
-    gate_entry("CD", "4002", "dual 4-in NOR", 1,
+    gate_entry("CD", "4002", "2X 4-in NOR", 1,
                [((2, 3, 4, 5), 1), ((9, 10, 11, 12), 13)],
                lambda b: 0 if any(b) else 1),
     # CD4072B dual 4-input OR, CD4012B pinout.
-    gate_entry("CD", "4072", "dual 4-in OR", 1,
+    gate_entry("CD", "4072", "2X 4-in OR", 1,
                [((2, 3, 4, 5), 1), ((9, 10, 11, 12), 13)],
                lambda b: 1 if any(b) else 0),
     # CD4073B triple 3-input AND, CD4023B pinout.
-    gate_entry("CD", "4073", "triple 3-in AND", 1,
+    gate_entry("CD", "4073", "3X 3-in AND", 1,
                [((1, 2, 8), 9), ((3, 4, 5), 6), ((11, 12, 13), 10)],
                lambda b: 1 if all(b) else 0),
     # CD4078B 8-input NOR/OR (NOR out pin 1, OR out pin 13,
@@ -2871,7 +2871,7 @@ ENTRIES = [
                 (10, 11, 12, 13), 14, False)),
     # CD4019B quad AND-OR select (D = A.Ka + B.Kb per bit;
     # Renesas CD4019BMS pinout).
-    ("CD", "4019", "quad AND-OR select", 0,
+    ("CD", "4019", "4X AND-OR select", 0,
      M(1,2,3,4,5,6,7,9,14,15), M(10,11,12,13), None, False, [
          SET(M(1,2,3,4,5,6,7,9,14,15), M(1,2,5,6,9)),
          EXP(M(10,11,12,13), M(10,12)),
@@ -2891,7 +2891,7 @@ ENTRIES = [
     # CD4022B octal counter/divider (Q0..Q7 = 2,1,3,7,11,4,5,
     # 10; CO = 12, HIGH for counts 0-3; CLK 14 rising, INH 13,
     # RST 15 HIGH).
-    ("CD", "4022", "octal counter/divider", 0,
+    ("CD", "4022", "8X counter/divider", 0,
      M(13,14,15), M(1,2,3,4,5,7,10,11,12), None, False, [
          SET(M(13,14,15), M(15)),
          EXP(M(1,2,3,4,5,7,10,11,12), M(2,12)),
@@ -2943,7 +2943,7 @@ ENTRIES = [
     # CD4027B dual JK, set/reset active HIGH (TI SCHS032D).
     # FF1: S9 R12 J10 K11 CLK13 -> Q15 /Q14; FF2: S7 R4 J6 K5
     # CLK3 -> Q1 /Q2. S and R both HIGH give Q = /Q = HIGH.
-    ("CD", "4027", "dual JK flip-flop", 0,
+    ("CD", "4027", "2X JK flip-flop", 0,
      M(3,4,5,6,7,9,10,11,12,13), M(1,2,14,15), None, False, [
          SET(M(3,4,5,6,7,9,10,11,12,13), M(7,9)),
          EXP(M(1,2,14,15), M(1,15)),
@@ -3131,10 +3131,17 @@ ENTRIES = [
                 (15, 1, 3, 5), (14, 2, 4, 6), 7,
                 (13, 12, 11, 10), 9, True)),
     # ---- Batch C (irregular power maps) ----
+    # Under the 6-gate design the irregular DIP-14 parts sit
+    # ROTATED 180 degrees in the socket (maps 3 and 4 share
+    # VCC contact T4 / GND contact B4); the vectors below are
+    # in DUT pin numbers and do not change with the seat. The
+    # 74x76 and the 74x75/96 pair were dropped with the scheme
+    # (owner's call, 2027-01-01): their power maps have no
+    # gated pair under it.
     # 74HC73 dual JK, negative edge, /R clear (map 3: VCC
     # pin 4, GND pin 11). FF1: CP1 /R2 K3 J14 -> Q12 /Q13;
     # FF2: CP5 /R6 K10 J7 -> Q9 /Q8.
-    ("PART", "73", "dual JK flip-flop", 3,
+    ("PART", "73", "2X JK flip-flop", 3,
      M(1,2,3,5,6,7,10,14), M(8,9,12,13), None, False, [
          SET(M(1,2,3,5,6,7,10,14), M()),
          EXP(M(8,9,12,13), M(8,13)),
@@ -3167,7 +3174,7 @@ ENTRIES = [
     # agree; the catalogue audit's standard-map filing was
     # wrong, the firmware map table was right). D = 1,2,5,6
     # -> Q = 14,13,9,8; G12 = 12 (bits 1-2), G34 = 3.
-    ("PART", "77", "quad D latch", 3,
+    ("PART", "77", "4X D latch", 3,
      M(1,2,3,5,6,12), M(8,9,13,14), None, False, [
          SET(M(1,2,3,5,6,12), M(1,3,5,12)),
          EXP(M(8,9,13,14), M(9,14)),
@@ -3190,7 +3197,7 @@ ENTRIES = [
     # as the 73 - the vectors split them: pin 5 is a clock
     # there, the common clear here; pin 2 resets FF1 there,
     # presets it here.
-    ("PART", "78", "dual JK, preset", 3,
+    ("PART", "78", "2X JK, preset", 3,
      M(1,2,3,5,6,7,10,14), M(8,9,12,13), None, False, [
          SET(M(1,2,3,5,6,7,10,14), M()),
          EXP(M(8,9,12,13), M(9,12)),
@@ -3216,38 +3223,6 @@ ENTRIES = [
          SET(M(1,2,3,5,6,7,10,14), M(2,5,6,7,14)),
          PULSE(1, 1),
          EXP(M(8,9,12,13), M(9,12)),
-     ]),
-    # 74HC76 dual JK with preset and clear (map 5: VCC
-    # pin 5, GND pin 13). FF1: CK1 /PR2 /CLR3 J4 K16 ->
-    # Q15 /Q14; FF2: CK6 /PR7 /CLR8 J9 K12 -> Q11 /Q10.
-    # Negative edge; /PR and /CLR both LOW give Q = /Q = 1.
-    ("PART", "76", "dual JK, preset/clr", 5,
-     M(1,2,3,4,6,7,8,9,12,16), M(10,11,14,15), None, False, [
-         SET(M(1,2,3,4,6,7,8,9,12,16), M(2,7)),
-         EXP(M(10,11,14,15), M(10,14)),
-         SET(M(2,3,7,8), M(2,3,7,8)),
-         SET(M(1,2,3,4,6,7,8,9,12,16), M(3,8)),
-         EXP(M(10,11,14,15), M(11,15)),
-         SET(M(2,3,7,8), M(2,3,7,8)),
-         SET(M(1,2,3,4,6,7,8,9,12,16), M()),
-         EXP(M(10,11,14,15), M(10,11,14,15)),
-         SET(M(1,2,3,4,6,7,8,9,12,16), M(2,7)),
-         EXP(M(10,11,14,15), M(10,14)),
-         SET(M(1,2,3,4,6,7,8,9,12,16), M(2,3,4,7,8,9,12,16)),
-         PULSE(1, 1),
-         PULSE(6, 1),
-         EXP(M(10,11,14,15), M(11,15)),
-         PULSE(1, 1),
-         PULSE(6, 1),
-         EXP(M(10,11,14,15), M(10,14)),
-         SET(M(1,2,3,4,6,7,8,9,12,16), M(2,3,4,7,8,9)),
-         PULSE(1, 1),
-         PULSE(6, 1),
-         EXP(M(10,11,14,15), M(11,15)),
-         SET(M(1,2,3,4,6,7,8,9,12,16), M(2,3,7,8,12,16)),
-         PULSE(1, 1),
-         PULSE(6, 1),
-         EXP(M(10,11,14,15), M(10,14)),
      ]),
     # 74HC90 decade counter (map 4: VCC pin 5, GND pin 10):
     # CKB = 1 (divide-by-5 clock), R0 = 2,3 (AND), R9 = 6,7
@@ -3361,74 +3336,31 @@ ENTRIES = [
          PULSE(8, 1),
          EXP(M(10,11,12,13), M()),
      ]),
-    # 74HC75 quad D latch (map 7: VCC pin 5, GND pin 12):
-    # D = 2,3,6,7 -> Q = 16,15,10,9 and /Q = 1,14,11,8;
-    # LE12 = 13 (bits 1-2), LE34 = 4 (bits 3-4), active
-    # HIGH. Same discipline as the 375: enables and data
-    # never change in the same SET.
-    ("PART", "75", "quad D latch", 7,
-     M(2,3,4,6,7,13), M(1,8,9,10,11,14,15,16), None, False, [
-         SET(M(2,3,4,6,7,13), M(2,4,6,13)),
-         EXP(M(1,8,9,10,11,14,15,16), M(8,10,14,16)),
-         SET(M(2,3,4,6,7,13), M(3,4,7,13)),
-         EXP(M(1,8,9,10,11,14,15,16), M(1,9,11,15)),
-         SET(M(6,7), M(6,7)),
-         SET(M(13), M()),
-         EXP(M(1,8,9,10,11,14,15,16), M(1,9,10,15)),
-         SET(M(4), M()),
-         SET(M(13), M(13)),
-         SET(M(2,3), M(2)),
-         EXP(M(1,8,9,10,11,14,15,16), M(9,10,14,16)),
-         SET(M(4,13), M()),
-         SET(M(2,3,6,7), M()),
-         EXP(M(1,8,9,10,11,14,15,16), M(9,10,14,16)),
-     ]),
-    # 74LS96 5-bit shift register (map 7; LS only, no HC
-    # version - see the 92 note): CLK = 1 (rising), preset
-    # inputs A..E = 2,3,4,6,7, PE = 8 (HIGH sets stages
-    # whose input is HIGH; set-only), SER = 9, QE = 10,
-    # QD = 11, QC = 13, QB = 14, QA = 15, /CLR = 16 (LOW
-    # clears, only while PE is LOW). PE and /CLR are never
-    # active together in these vectors.
-    ("PART", "96", "5-bit shift register", 7,
-     M(1,2,3,4,6,7,8,9,16), M(10,11,13,14,15), None, False, [
-         SET(M(1,2,3,4,6,7,8,9,16), M()),
-         EXP(M(10,11,13,14,15), M()),
-         SET(M(16), M(16)),
-         SET(M(1,2,3,4,6,7,8,9,16), M(2,4,7,8,16)),
-         EXP(M(10,11,13,14,15), M(10,13,15)),
-         SET(M(8), M()),
-         SET(M(1,2,3,4,6,7,8,9,16), M()),
-         EXP(M(10,11,13,14,15), M()),
-         SET(M(16), M(16)),
-         SET(M(9), M(9)),
-         PULSE(1, 1),
-         EXP(M(10,11,13,14,15), M(15)),
-         PULSE(1, 1),
-         EXP(M(10,11,13,14,15), M(14,15)),
-         SET(M(9), M()),
-         PULSE(1, 1),
-         EXP(M(10,11,13,14,15), M(13,14)),
-         PULSE(1, 2),
-         EXP(M(10,11,13,14,15), M(10,11)),
-         SET(M(1,2,3,4,6,7,8,9,16), M(3,8,16)),
-         EXP(M(10,11,13,14,15), M(10,11,14)),
-         SET(M(1,2,3,4,6,7,8,9,16), M()),
-         EXP(M(10,11,13,14,15), M()),
-         SET(M(16), M(16)),
-     ]),
-    # CD4049B / 74HC4049 hex inverter buffer (map 6: VCC
+    # CD4049B / 74HC4049 hex inverter buffer (map 5: VCC
     # pin 1, GND pin 8; pins 13 and 16 NC) - one entry for
     # both, they are pin-identical; the family comes from
     # the Stage 3 fingerprint.
-    gate_entry("PART", "4049", "hex inverter buffer", 6,
+    gate_entry("PART", "4049", "6X inverter buffer", 5,
                [((3,), 2), ((5,), 4), ((7,), 6), ((9,), 10),
                 ((11,), 12), ((14,), 15)],
                lambda b: 1 - b[0]),
     # CD4050B / 74HC4050 hex buffer, same pinout, non-
     # inverting.
-    gate_entry("PART", "4050", "hex buffer", 6,
+    gate_entry("PART", "4050", "6X buffer", 5,
                [((3,), 2), ((5,), 4), ((7,), 6), ((9,), 10),
                 ((11,), 12), ((14,), 15)],
                lambda b: b[0]),
+    # CD40107B dual 2-input NAND buffer/driver (map 2: DIP-8,
+    # pin 1 at B1; VDD pin 8, VSS pin 4). Pinout per TI
+    # SCHS098: 1A = 1, 1B = 2, 1Y = 3, VSS = 4, 2Y = 5,
+    # 2B = 6, 2A = 7, VDD = 8. The outputs are open-drain
+    # single N-channel transistors (sink-only, wired-OR
+    # capable), so the entry uses the fail-closed open-drain
+    # pattern: Y pulls LOW exactly when A.B is true and is
+    # released otherwise. Back in the library with the 6-gate
+    # design (2027-01-01): its seat needs VCC T1 and GND B4,
+    # both single-role gates now.
+    od_gate_entry("CD", "40107", "2X NAND, open-drain", 2,
+                  [((1, 2), 3), ((7, 6), 5)],
+                  lambda b: 0 if all(b) else 1),
 ]

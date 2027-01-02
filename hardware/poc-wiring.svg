@@ -241,7 +241,7 @@
 <text x="1098" y="1149" class="sm" text-anchor="start" fill="#111">Flashing the slave: move SWIO to the slave&#x27;s PD1, flash, then</text>
 <text x="1098" y="1169" class="sm" text-anchor="start" fill="#111">move it back to the master. Slave PD1 is unconnected at runtime.</text>
 <text x="40" y="1265" class="n" text-anchor="start" fill="#111">Power: both chips VDD (pin 9) -&gt; 5 V, VSS (pin 7) -&gt; GND, 100 nF across each. PD7/NRST: leave unconnected.</text>
-<text x="40" y="1310" class="sm" text-anchor="start" fill="#555">Not fitted in this POC: the 9 power MOSFETs + gate resistors, the OLED (U1 PC1/PC2 unconnected), and all gate outputs</text>
+<text x="40" y="1310" class="sm" text-anchor="start" fill="#555">Not fitted in this POC: the 6 power MOSFETs + gate resistors, the OLED (U1 PC1/PC2 unconnected), and all gate outputs</text>
 <text x="40" y="1332" class="sm" text-anchor="start" fill="#555">(U1 PC0/PC3/PC5/PD0, U2 PC0/PC2/PC3/PC5/PD0) stay unconnected. The PTC may sit in the 5 V feed if you want it.</text>
 <text x="40" y="1354" class="sm" text-anchor="start" fill="#555">POC detects, unpowered only: GND pin, VCC pin, NC pins, diode fingerprint. Input/output needs the powered stage — later.</text>
 </svg>

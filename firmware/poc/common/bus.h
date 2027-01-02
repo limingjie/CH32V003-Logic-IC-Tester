@@ -54,11 +54,17 @@
  *           meaning; the slave itself never prints anything. */
 #define POLL_STATUS_HIZ    0x01 /* all slave channels currently Hi-Z */
 #define POLL_STATUS_WDTRIP 0x02 /* protocol watchdog forced ALL_OFF since boot */
-#define POLL_STATUS_VCC_ON 0x04 /* slave's VCC C16 gate latch is ON (PC0 low) */
+#define POLL_STATUS_VCC_ON 0x04 /* slave's VCC T1 (contact 16) gate latch is ON (PC0 low) */
+#define POLL_STATUS_VCC13_ON 0x08 /* slave's VCC T4 (contact 13) gate latch is ON (PD0 low) */
 
-/* CMD_SET_GATES payload bits. This POC fits exactly ONE slave gate:
- * Q9, the VCC switch for contact 16 (CJ2301 on U2 PC0, active LOW). */
-#define GATE_BIT_VCC16 0x01 /* 1 = VCC contact 16 ON */
+/* CMD_SET_GATES payload bits: the byte is the complete desired
+ * state of the slave's two VCC gates (6-gate design). Q9, the VCC
+ * switch for contact 16 / T1 (CJ2301 on U2 PC0, active LOW), and
+ * Q2, the VCC switch for contact 13 / T4 (CJ2301 on U2 PD0,
+ * active LOW). The third VCC gate (Q1, contact 1 / B1) and all
+ * three GND gates live on the master and never cross the bus. */
+#define GATE_BIT_VCC16 0x01 /* 1 = VCC contact 16 (T1) ON */
+#define GATE_BIT_VCC13 0x02 /* 1 = VCC contact 13 (T4) ON */
 
 /* Channel mode codes (CMD_SETCH payload, channels.h applies them). */
 #define CHMODE_HIZ    0

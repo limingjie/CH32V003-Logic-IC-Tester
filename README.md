@@ -23,8 +23,8 @@ Results appear on a 0.96″ OLED (SSD1306/SSD1315): the part name, function, pow
 
 ## Coverage
 
-- **145 test entries covering 161 part numbers** across 74HC, 74LS and CD4000 — gates, flip-flops, counters, shift registers, muxes, decoders and display drivers, every pinout audited against its manufacturer's datasheet
-- DIP-14 and DIP-16 in the current breadboard build (3 of the 9 power-routing channels fitted — enough for every standard power map); DIP-8 and the irregular maps (74x73, CD4049…) arrive with the full routing
+- **143 test entries covering 159 part numbers** across 74HC, 74LS and CD4000 — gates, flip-flops, counters, shift registers, muxes, decoders and display drivers, every pinout audited against its manufacturer's datasheet
+- DIP-8, DIP-14 and DIP-16 in the current breadboard build — all six power-routing channels of the final design fitted (3 VCC + 3 GND, every contact single-role), covering the standard maps, the CD4049/4050 VCC-on-pin-1 map, the DIP-8 CD40107B, and the two rotated DIP-14 seats (74x73/77/78, 74x90/92/93)
 - Not everything is testable, and the tester says so: the CD4046's PLL has no truth table, so it gets a fingerprint, not a name
 
 ## How it is built
@@ -37,7 +37,7 @@ Results appear on a 0.96″ OLED (SSD1306/SSD1315): the part name, function, pow
 
 ## Status
 
-Breadboard prototype, validated on hardware: Stages 0–4 all run, and the reference set — including two remarked counters, a relabelled TTL-type 74LS174, and a genuine 74HC32 that briefly exposed a bug in our own library — is identified correctly. The full standalone build (all 9 power channels, PCB, enclosure) is the next phase.
+Breadboard prototype, validated on hardware: Stages 0–4 all run, and the reference set — including two remarked counters, a relabelled TTL-type 74LS174, and a genuine 74HC32 that briefly exposed a bug in our own library — is identified correctly. The full standalone build (PCB, enclosure) is the next phase.
 
 *Prototype photos: to be added.*
 

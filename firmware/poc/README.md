@@ -2,22 +2,23 @@
 
 A breadboard proof-of-concept for the Lite-16 logic IC tester:
 the identification funnel of FIRMWARE-PLAN §7. Two CH32V003F4P6,
-sixteen 330 Ω channels, one button, three MOSFET power switches,
+sixteen 330 Ω channels, one button, six MOSFET power switches,
 and a report the master prints over SWIO.
 
 - **Stage 0 + Stage 1 (unpowered):** a pairwise diode scan over
   all 16 socket contacts (each contact takes a turn as the driven
   return while the others are weakly pulled and ADC-read), the
   common-node analysis, and a match against a small built-in
-  power-map table (Standard DIP-16/14/8, 74x73/77, 74x90/92/93,
-  74x76). This answers *which pin is GND, which pin is VCC, and
+  power-map table (Standard DIP-16/14, DIP-8 CD40107, Rotated
+  73/77/78, Rotated 90/92/93, CD4049/4050). This answers *which pin is GND, which pin is VCC, and
   does that pair match a known power map?* — without ever
   powering the chip. **This part is proven on hardware**
   (CD4017, 74HC132, and the founding fake "74LS191" all matched
   exactly, 2026-12-31).
 - **Stage 2 + Stage 3 (powered):** if — and only if — the
-  Stage-1 match is a map the three fitted gates can serve (VCC
-  on contact 16, GND on contact 7 or 8), the tester powers the
+  Stage-1 match is a map the six fitted gates can serve (VCC
+  on contact T1, T4 or B1; GND on contact B8, B7 or B4 — every
+  map in the table), the tester powers the
   chip through the MOSFETs, runs the §7 fight-probe pin
   classification (INPUT / OUTPUT / NC-TRI-ST), and then the §7
   family-signature release test on the pins classified INPUT
@@ -116,12 +117,14 @@ The master's default build is the OLED product build (Phase 3,
 below); the SWIO console build is the same source with
 `DEBUG=1`.
 
-**Is not:** the tester. The Stage-4 library is still smaller than the plan's full library
-(it grows batch by batch; most parts still end at a
-fingerprint), and only **3 of the 9**
-power MOSFETs are fitted — maps needing VCC/GND anywhere else
-(74x73, 74x90, DIP-8, 74x76…) are matched by Stage 1 and then
-politely refused, never powered. Thresholds are the plan's
+**Is not:** the tester. The Stage-4 library holds 143 entries
+covering 159 part numbers — catalogue-complete for every map
+the hardware can serve (see `../../docs/catalogue-audit.md`) —
+and all **6** power MOSFETs of the final design are fitted, so
+every map in the table (standard, CD4049/4050, DIP-8, both
+rotated seats) is powered, not just matched. The servable-map
+refusal remains in the code for any future map whose contacts
+have no gates. Thresholds are the plan's
 figures; the Phase-1 bench pass may calibrate them.
 
 **Honest limits of Stage 4:** static vectors cannot split
@@ -141,20 +144,27 @@ HC over CD4000.
 
 ## Fitted power hardware (this build)
 
-Exactly three MOSFET channels, per `../../hardware/pinmap-v4.csv`,
-plus the F1 PTC in the 5 V feed:
+All six MOSFET channels of the final design, per
+`../../hardware/pinmap-v4.csv`, plus the F1 PTC in the 5 V feed:
 
 | Switch | Rail → contact | Device | Gate pin | Default |
 |---|---|---|---|---|
 | Q9 | VCC → contact 16 (T1) | CJ2301 (P-ch) | **U2 (slave) PC0**, active LOW | 100 kΩ pull-up = OFF |
+| Q2 | VCC → contact 13 (T4) | CJ2301 (P-ch) | **U2 (slave) PD0**, active LOW | 100 kΩ pull-up = OFF |
+| Q1 | VCC → contact 1 (B1) | CJ2301 (P-ch) | **U1 (master) PC0**, active LOW | 100 kΩ pull-up = OFF |
 | Q6 | GND → contact 8 (B8) | CJ2302 (N-ch) | **U1 (master) PD0**, active HIGH | 100 kΩ pull-down = OFF |
 | Q5 | GND → contact 7 (B7) | CJ2302 (N-ch) | **U1 (master) PC3**, active HIGH | 100 kΩ pull-down = OFF |
+| Q3 | GND → contact 4 (B4) | CJ2302 (N-ch) | **U1 (master) PC5**, active HIGH | 100 kΩ pull-down = OFF |
 
-PC0 / PD0 / PC3 are **not** DUT channels in the POC pinmap
+Q1, Q2 and Q3 (with their 100 kΩ pulls) are the new fits of the
+6-gate build; Q9, Q6 and Q5 were fitted from the start. None of
+the gate pins is a DUT channel in the POC pinmap
 (the channel tables use PD4, PD3, PD5, PD2, PD6, PA1, PA2, PC4
-on each chip), so gates and channels never collide. The slave's
-gate is driven over the bus (`CMD_SET_GATES`); the master's two
-GND gates are local.
+on each chip), so gates and channels never collide. Every
+contact is single-role, so no gate combination can short the
+rail. The slave's two VCC gates are driven over the bus
+(`CMD_SET_GATES`, whose payload byte is their complete state);
+the master's VCC gate and three GND gates are local.
 
 ## Safety rules (implemented, plan §6)
 
@@ -172,16 +182,19 @@ GND gates are local.
   (a P-channel latch resets to 0 = ON if you get the order
   wrong), and the 100 kΩ pulls hold every gate off in reset.
   At boot the master always sends ALL_OFF, then requires a
-  POLL reply showing the slave's gate OFF; no reply, a short
-  reply, or VCC still on disables scans entirely (fail closed).
+  POLL reply showing both of the slave's VCC gates OFF; no reply, a short
+  reply, or a VCC still on disables scans entirely (fail closed).
 - **Fresh acknowledgement.** A `SET_GATES` is believed only when
   a POLL *sent after it* reports the slave's gate latch in the
-  requested state (`POLL_STATUS_VCC_ON`). No confirmation, no
-  proceed — an unconfirmed gate state is a fault.
-- **Slave drops its gate on:** `CMD_ALL_OFF`, `SET_GATES` off,
-  the 500 ms protocol watchdog (which now counts a live gate as
-  "not off" even with all channels Hi-Z), an IWDG reset, and any
-  other reset (the pull-up does it in hardware).
+  requested state (`POLL_STATUS_VCC_ON` for contact 16,
+  `POLL_STATUS_VCC13_ON` for contact 13). No confirmation, no
+  proceed — an unconfirmed gate state is a fault. (The master's
+  own VCC gate, contact 1, is a local latch write; no bus
+  confirmation exists or is needed.)
+- **Slave drops its gates on:** `CMD_ALL_OFF`, `SET_GATES` with
+  the bits clear, the 500 ms protocol watchdog (which counts a
+  live gate as "not off" even with all channels Hi-Z), an IWDG
+  reset, and any other reset (the pull-ups do it in hardware).
 - **Channels are Hi-Z when power moves.** Every gate transition
   happens with all 16 channels Hi-Z; the first powered action is
   the §7 rail-collapse check (delivered VCC read back at the
@@ -200,9 +213,9 @@ GND gates are local.
 - **Slave hardware IWDG (plan §5 layer b) — implemented.** The
   slave enables its IWDG at boot (≈ 500 ms nominal: LSI
   ≈ 128 kHz, prescaler /64, reload 1000) and feeds it once per
-  main-loop pass; if the slave firmware itself hangs with the
+  main-loop pass; if the slave firmware itself hangs with a
   VCC gate on — the hole the protocol watchdog cannot cover —
-  the IWDG resets it and the gate's pull-up drops the gate.
+  the IWDG resets it and the gates' pull-ups drop the gates.
   The master carries no IWDG in this POC: a hung master leaves
   only GND on, a safe state once the slave's protections drop
   VCC, and its long Stage-0 scan makes loop feeding invasive —
@@ -211,17 +224,19 @@ GND gates are local.
 ## Wiring
 
 The POC wiring diagram (`../../hardware/poc-wiring.svg`) plus
-the three MOSFET channels above. The short version:
+the six MOSFET channels above. The short version:
 
 - U1 (master) channels → contacts 1–8, U2 (slave) channels →
   contacts 16–9, each via its own **330 Ω** resistor, in the
   fan-out order PD4, PD3, PD5, PD2, PD6, PA1, PA2, PC4.
-- MOSFETs: Q9 source → +5 V (via F1 PTC), drain → contact 16,
-  gate → U2 PC0 with 100 kΩ pull-up to +5 V. Q6 drain → contact
-  8, source → GND, gate → U1 PD0 with 100 kΩ pull-down. Q5
-  drain → contact 7, source → GND, gate → U1 PC3 with
-  100 kΩ pull-down. (CJ2301/CJ2302 pinout: 1 = Gate, 2 = Source,
-  3 = Drain.)
+- MOSFETs: each CJ2301 (VCC) has source → +5 V (via F1 PTC),
+  drain → its contact, gate → its pin with 100 kΩ pull-up to
+  +5 V: Q9 → contact 16 / U2 PC0, Q2 → contact 13 / U2 PD0,
+  Q1 → contact 1 / U1 PC0. Each CJ2302 (GND) has drain → its
+  contact, source → GND, gate → its pin with 100 kΩ pull-down:
+  Q6 → contact 8 / U1 PD0, Q5 → contact 7 / U1 PC3,
+  Q3 → contact 4 / U1 PC5. (CJ2301/CJ2302 pinout: 1 = Gate,
+  2 = Source, 3 = Drain.)
 - Bus: PC6 ↔ PC6, one wire, with the **1 kΩ** resistor in U2's leg.
 - Button: U2 **PC1** to GND (internal pull-up; press = run scan).
 - Console: the master's **SWIO (PD1)** → WCH-LinkE. The master
@@ -267,20 +282,24 @@ details), a stage-progress screen with
 a progress bar on the bottom row (it advances once per return
 contact through the Stage 0 census and once per later stage
 boundary — Stage 0 no longer looks frozen), a fault screen,
-and a result screen that always fits one 128×64 screen: the
-part name (wrapped, ≤ 2 lines; the nine composed names that
-would need 3 — the hex-inverter union, the NAND twin, the
-125/126, the 163, three indeterminate-family names — get
-compact two-line OLED forms, e.g. `HEX INVERTER` over
-`04/14/40106/4069/4584`, while the console keeps the full
-names; a fingerprint-only result shows `NO LIBRARY MATCH`
-with the family under it), a function/detail line
-(`MODULUS 16 CONFIRMED` for a counter run, else the part's
-label, shortened by an OLED-only abbreviation pass when it
-exceeds the line), a colon-free header with the power pins
+and a result screen (v4, fixed layout) that always fits one
+128×64 screen: the name rows — family + IC code only, never
+the console name's parenthesised function suffix (a
+candidate set spanning two families combines on one line,
+like the 139/CD4556B fold (`74HC139/CD4556`); only the
+hex-inverter union, with five candidates, takes two rows:
+`74HC04/14` over `CD40106/4069/4584`; the console
+keeps its full names; a fingerprint-only result shows
+`FAMILY: <family>` over `NO LIBRARY MATCH`), a function row
+(the part's label in its digit-x form — `4X D FLIP-FLOP`,
+`6X INVERTER` — shortened by an OLED-only abbreviation pass
+when it exceeds the line; a counter's confirmed modulus
+rides on the same row, `UP/DOWN COUNTER MOD16`), the
+package alone (`DIP-16` / `DIP-14` / `DIP-8` — the old MAP
+line is gone), a colon-free header with the power pins
 in DUT numbering and the in/out counts (`VCC16 GND8 8IN
 6OUT` — two-digit counts fit as-is, worst case exactly 21
-chars), the map name (`MAP: STANDARD DIP-16`), and the part
+chars), and the part
 drawn as an IC at the bottom of the screen: pin letters over
 leads into a shell that carries the pin numbers in 3×5
 mini-digit glyphs, the body at the part's real pin count
@@ -335,7 +354,7 @@ now runs through the powered stages:
 [BOOT] Slave check ... PING -> ACK
 [BOOT] Slave ready.
 [BOOT] Slave status via POLL: channels safe, button released.
-[BOOT] Gates fitted: VCC 16 (slave PC0), GND 8 (PD0) / 7 (PC3). All OFF.
+[BOOT] Gates: VCC T1 (slave PC0), T4 (slave PD0), B1 (master PC0); GND B8 (PD0), B7 (PC3), B4 (PC5); all OFF.
 [SCAN] Ready - press the button to start a scan.
 
 [SCAN] Button pressed - starting identification.
@@ -352,7 +371,7 @@ now runs through the powered stages:
   Map = "Standard DIP-14" - exact match, no conflicts.
 [SCAN] Stage 2: applying power (GND first, then VCC)
   GND contact 7 ON (master PC3).
-  VCC contact 16 ON (slave PC0) - confirmed via POLL.
+  VCC contact 16 ON (slave PC0) - confirmed.
   Delivered rail: VCC contact reads 5.01 V, GND contact reads 0.01 V.
   Pin voltages (powered, all channels Hi-Z):
   PIN  1 : 0.02 V
@@ -372,15 +391,17 @@ now runs through the powered stages:
   Identified: 74HC-class 00 / 132 (NAND; Schmitt split not available).
 [SCAN] Result: 8 inputs, 4 outputs, power map "Standard DIP-14".
   Power off: VCC 16 OFF (confirmed), GND 7 OFF.
-[SCAN] POC ends at Stage 4 (no OLED; 3 of 9 gates fitted).
+[SCAN] POC ends at Stage 4 (all 6 power gates fitted).
 ```
 
-A matched map the fitted gates **cannot** serve (e.g. a 74HC73)
-is refused, never powered:
+Every map in the current table is servable, so the refusal
+path is dormant; it stays as the second door in for any future
+map whose contacts have no gates — such a match is refused,
+never powered:
 
 ```
-[SCAN] Stage 2: SKIPPED - map "74x73 / 74x77" needs VCC on contact 4, GND on contact 13; this POC fits gates only for VCC contact 16 and GND contacts 7/8.
-[SCAN] No power applied. (Full Lite-16: all nine MOSFETs.)
+[SCAN] Stage 2: SKIPPED - map "<name>" : VCC contact <n>, GND <n> (fitted: VCC T1/T4/B1, GND B8/B7/B4).
+[SCAN] No power applied.
 ```
 
 On a NO MATCH the full per-contact clamp-count table is dumped —
@@ -405,13 +426,17 @@ An empty socket reports "No chip detected".
 ## Detection-logic simulation
 
 The Stage 0/1 analysis logic (thresholds, span rule, map table,
-pin translation) is mirrored in `tools/sim_detection.py` and
-checked against synthetic diode matrices for a 74HC73, a
-standard DIP-14 part, a DIP-8 part, a 74HC21 (NC pins — the match
-must hold), an empty socket, and a 74HC76:
+seat-aware pin translation) is mirrored in
+`tools/sim_detection.py` and checked against synthetic diode
+matrices for a rotated-seat 74HC73, a standard DIP-14 part, a
+DIP-8 CD40107B, a standard part with NC pins (the match must
+hold), an empty socket, a CD4049, TTL-type GND-only fallbacks
+(standard, 4049-shaped, and both rotated seats), and a census
+that fits both rotated seats (it must match nothing — the two
+seats share {VCC T4, GND B4}):
 
 ```
-python3 tools/sim_detection.py   # 6/6 cases pass
+python3 tools/sim_detection.py   # 12/12 cases pass
 ```
 
 The Stage-4 engine (pattern matcher, step executor, name
@@ -442,7 +467,7 @@ master/main.c        scan, analysis, power sequencing, Stages 2/3
                      (classification, family),
                      Stage 4 functional ID (engine + library),
                      report via SWIO printf (relays the slave)
-slave/slave.c        pin executor + button + VCC gate (PC0)
+slave/slave.c        pin executor + button + VCC gates (PC0/PD0)
                      + 500 ms protocol watchdog + hardware IWDG
 tools/sim_detection.py
 tools/sim_stage4.py

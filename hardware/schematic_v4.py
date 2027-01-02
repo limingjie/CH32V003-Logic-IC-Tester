@@ -80,7 +80,7 @@ def fet_v(x, cy, kind, color=BLACK):
 add(f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">')
 rect(0, 0, W, H, fill="white", color="white", sw=0)
 text(40, 58, "Digital Logic IC Tester — Lite-16 (PLAN-V4)", 40, BLACK, bold=True)
-text(40, 100, "2 × CH32V003F4P6 · 16 resistor channels (330 Ω, every contact ADC-readable) · 9-MOSFET power matrix · DIP-16 ZIF · standalone, OLED-only · Source: hardware/pinmap-v4.csv", 19, GRAY)
+text(40, 100, "2 × CH32V003F4P6 · 16 resistor channels (330 Ω, every contact ADC-readable) · 6-MOSFET power matrix · DIP-16 ZIF · standalone, OLED-only · Source: hardware/pinmap-v4.csv", 19, GRAY)
 
 # ================================================================ DISPLAY + PROG box (top-left)
 rect(40, 130, 1460, 330)
@@ -167,11 +167,9 @@ U2_CH = [(16, "T1", "PD4", 1, "A7", "R16"), (15, "T2", "PD3", 20, "A4", "R15"),
          (14, "T3", "PD5", 2, "A5", "R14"), (13, "T4", "PD2", 19, "A3", "R13"),
          (12, "T5", "PD6", 3, "A6", "R12"), (11, "T6", "PA1", 5, "A1", "R11"),
          (10, "T7", "PA2", 6, "A0", "R10"), (9, "T8", "PC4", 14, "A2", "R9")]
-VCC_C = {1, 4, 5, 16}; GND_C = {7, 8, 12, 13}
-TAGS = {1: [("VCC · Q1", RED)], 4: [("VCC · Q2", RED), ("GND · Q3", BLACK)],
-        5: [("VCC · Q4", RED)], 16: [("VCC · Q9", RED)],
-        7: [("GND · Q5", BLACK)], 8: [("GND · Q6", BLACK)],
-        13: [("GND · Q8", BLACK)], 12: [("GND · Q7", BLACK)]}
+VCC_C = {1, 13, 16}; GND_C = {4, 7, 8}
+TAGS = {1: [("VCC · Q1", RED)], 13: [("VCC · Q2", RED)], 16: [("VCC · Q9", RED)],
+        4: [("GND · Q3", BLACK)], 7: [("GND · Q5", BLACK)], 8: [("GND · Q6", BLACK)]}
 
 for i, (c, bt, gpio, pin, adc, r) in enumerate(U1_CH):
     y = row(i)
@@ -227,17 +225,16 @@ def support(bx, rst_ref, cap_ref, gate_lines, extra_lines=()):
         text(tx, 1400 + k * 26, gl, 14.5)
 
 support(40, "R18", "C2", [
-    "PC0 (pin 10) → Q1 · VCC C1",
-    "PC5 (pin 15) → Q4 · VCC C5",
-    "PD0 (pin 8)  → Q6 · GND C8",
-    "PC3 (pin 13) → Q5 · GND C7",
+    "PC0 (pin 10) → Q1 · VCC C1 (B1)",
+    "PC5 (pin 15) → Q3 · GND C4 (B4)",
+    "PD0 (pin 8)  → Q6 · GND C8 (B8)",
+    "PC3 (pin 13) → Q5 · GND C7 (B7)",
 ])
 support(2580, "R19", "C3", [
-    "PC0 (pin 10) → Q9 · VCC C16",
-    "PD0 (pin 8)  → Q8 · GND C13",
-    "PC5 (pin 15) → Q7 · GND C12",
-    "PC2 (pin 12) → PWR4_GND · C4",
-    "PC3 (pin 13) → PWR4_VCC · C4",
+    "PC0 (pin 10) → Q9 · VCC C16 (T1)",
+    "PD0 (pin 8)  → Q2 · VCC C13 (T4)",
+    "PC2 · PC3 · PC5 — spare",
+    "(freed by the 6-gate design)",
 ])
 
 # ================================================================ UART bus strip
@@ -288,9 +285,8 @@ line(1380, GND_Y, 3140, GND_Y, BLACK, 3.5)
 text(3152, GND_Y + 6, "GND", 15, BLACK, bold=True)
 
 PFETS = [(300, "Q1", "← U1 PC0", "drain → contact C1 (B1)"),
-         (630, "Q2", "← PWR4_VCC (U2 PC3)", "drain → contact C4 (B4)"),
-         (960, "Q4", "← U1 PC5", "drain → contact C5 (B5)"),
-         (1290, "Q9", "← U2 PC0", "drain → contact C16 (T1)")]
+         (630, "Q2", "← U2 PD0", "drain → contact C13 (T4)"),
+         (960, "Q9", "← U2 PC0", "drain → contact C16 (T1)")]
 for x, ref, gate, drain in PFETS:
     tp, bp, gp = fet_v(x, FET_Y, "P")
     line(x, RAIL_Y, x, tp[1], RED); dot(x, RAIL_Y, RED)
@@ -306,11 +302,9 @@ text(312, 2112, "S", 14, GRAY)
 text(312, 2292, "D", 14, GRAY)
 text(196, 2192, "G", 14, GRAY)
 
-NFETS = [(1780, "Q3", "← PWR4_GND (U2 PC2)", "contact C4 (B4)", "GND → C4 (B4)", False),
-         (2090, "Q5", "← (U1 PC3)", "contact C7 (B7)", "GND → C7 (B7)", False),
-         (2400, "Q6", "← U1 PD0", "contact C8 (B8)", "GND → C8 (B8)", False),
-         (2710, "Q7", "← U2 PC5", "contact C12 (T5)", "GND → C12 (T5)", False),
-         (3020, "Q8", "← U2 PD0", "contact C13 (T4)", "GND → C13 (T4)", False)]
+NFETS = [(1780, "Q3", "← U1 PC5", "contact C4 (B4)", "GND → C4 (B4)", False),
+         (2090, "Q5", "← U1 PC3", "contact C7 (B7)", "GND → C7 (B7)", False),
+         (2400, "Q6", "← U1 PD0", "contact C8 (B8)", "GND → C8 (B8)", False)]
 for x, ref, gate, contact, sub, dnp in NFETS:
     col = GRAY if dnp else BLACK
     tp, bp, gp = fet_v(x, FET_Y, "N", col)
@@ -328,23 +322,24 @@ text(1792, 2112, "D", 14, GRAY)
 text(1792, 2292, "S", 14, GRAY)
 
 text(1700, 2466, "Gate pulls: every CJ2301 gate pulls UP to DUT_VCC, every CJ2302 gate pulls DOWN to GND (100 kΩ each) — the whole matrix is OFF before firmware runs.", 15, GRAY, "middle")
-text(1700, 2496, "Contact 4 (Q2 + Q3, both gates on U2): PC3 LOW + PC2 LOW = VCC - PC3 HIGH + PC2 HIGH = GND - PC3 HIGH + PC2 LOW = OFF (the power-up state, set by the gate pulls) - PC3 LOW + PC2 HIGH is FORBIDDEN - the slave executor vetoes it and changes the role only through OFF (break-before-make).", 15, GRAY, "middle")
+text(1700, 2496, "Every contact is SINGLE-ROLE: the three VCC contacts {B1, T4, T1} and the three GND contacts {B4, B7, B8} never overlap, so no firmware state can short the rail through the matrix.", 15, GRAY, "middle")
 
 # ================================================================ census + notes
 rect(40, 2600, 1500, 540)
 text(60, 2640, "POWER CENSUS — B/T socket positions", 19, BLACK, bold=True)
 text(60, 2676, "B1–B8 = left column, top→bottom · T1–T8 = right column, top→bottom (T1 = contact 16)", 13.5, GRAY)
 dot(72, 2718, RED)
-text(92, 2725, "VCC · CJ2301 P-ch:  B1 → Q1 · B4 → Q2 · B5 → Q4 · T1 → Q9", 15.5)
+text(92, 2725, "VCC · CJ2301 P-ch:  B1 → Q1 · T4 → Q2 · T1 → Q9", 15.5)
 dot(72, 2764, BLACK)
-text(92, 2771, "GND · CJ2302 N-ch:  B4 → Q3 · B7 → Q5 · B8 → Q6 · T5 → Q7 · T4 → Q8", 15.5)
-text(60, 2820, "B4 is dual-role: VCC via Q2 (74x73 / 74x77), GND via Q3 (DIP-8 CD40107) — both gates on U2: PWR4_VCC (PC3), PWR4_GND (PC2).", 15.5)
-text(60, 2860, "All other contacts (B2, B3, B6, T2, T3, T6, T7, T8) are data-only — no MOSFET.", 15.5)
-text(60, 2920, "Why so few? Under pin-1-aligned insertion every standard VCC lands on one of", 15.5, GRAY)
-text(60, 2956, "four contacts, every standard GND on one of four — 9 power MOSFETs cover", 15.5, GRAY)
-text(60, 2992, "the whole 74HC + 74LS + CD4000 DIP-16-and-smaller census.", 15.5, GRAY)
-text(60, 3052, "Parts: 16 × 330 Ω (R1–R16) · 9 × 100 kΩ gate pulls · CJ2301/CJ2302 SOT-23.", 15.5, GRAY)
-text(60, 3088, "Socket J1: DIP-16 ZIF, 0.3-inch body, parts inserted pin-1-aligned.", 15.5, GRAY)
+text(92, 2771, "GND · CJ2302 N-ch:  B4 → Q3 · B7 → Q5 · B8 → Q6", 15.5)
+text(60, 2820, "All other contacts (B2, B3, B5, B6, T2, T3, T5, T6, T7, T8) are data-only — no MOSFET.", 15.5)
+text(60, 2870, "POWER MAPS (seat → VCC / GND contacts):", 15.5, BLACK, bold=True)
+text(60, 2906, "Standard DIP-16 (pin 1 at B1) → T1 / B8 · Standard DIP-14 (pin 1 at B1) → T1 / B7", 15)
+text(60, 2942, "CD4049 / CD4050 (pin 1 at B1) → B1 / B8 · DIP-8 CD40107 (pin 1 at B1) → T1 / B4", 15)
+text(60, 2978, "74x73/77/78 ROTATED (pin 1 at T7) → T4 / B4 · 74x90/92/93 ROTATED (pin 1 at T8) → T4 / B4", 15)
+text(60, 3028, "Why so few? The irregular DIP-14 parts sit rotated 180°, which moves their power", 15.5, GRAY)
+text(60, 3064, "pins onto the one shared pair T4/B4 — 6 MOSFETs cover the whole census.", 15.5, GRAY)
+text(60, 3110, "Parts: 16 × 330 Ω (R1–R16) · 6 × 100 kΩ gate pulls · CJ2301/CJ2302 SOT-23.", 15.5, GRAY)
 
 rect(1600, 2600, 1760, 540)
 text(1620, 2640, "NOTES", 19, BLACK, bold=True)
@@ -359,13 +354,14 @@ NOTES = [
     "   through the 330 Ω); pulls are used only for the scan and open-pin checks.",
     "6. Channel order = F4P6 perimeter fan-out A7, A4, A5, A3, A6, A1, A0, A2 on both MCUs,",
     "   so PCB traces run straight. Firmware must use pinmap-v4.csv, not an A0→B1 assumption.",
-    "7. Contact 4's gate pins are both on U2 — PWR4_VCC (U2 PC3) drives Q2, PWR4_GND (U2 PC2) drives Q3.",
-    "   Gate pulls make OFF the power-up state; the slave executor vetoes the forbidden state and",
-    "   changes role only via OFF. Co-locating the pair (owner's consolidation) removes the cross-MCU",
-    "   reset race, so the BAT54 diode proposal is retired as redundant.",
+    "7. Power maps are data (firmware map table): power only on an exact map match, GND on",
+    "   first, VCC off first. The rotated DIP-14 seats share VCC T4 / GND B4; the census splits",
+    "   them by which contacts are populated (pin 1 at T7 vs T8).",
+    "8. Dropped with this scheme (owner's call): 74x75 / 74x96 (map {VCC B5, GND T5} orphaned)",
+    "   and the 74x76. The CD40107B (DIP-8) is back in: pin 1 at B1, VCC T1, GND B4.",
 ]
 for i, n in enumerate(NOTES):
-    text(1620, 2680 + i * 33, n, 15.5)
+    text(1620, 2672 + i * 32, n, 15.5)
 
 add("</svg>")
 open("schematic-v4.svg", "w").write("\n".join(S))

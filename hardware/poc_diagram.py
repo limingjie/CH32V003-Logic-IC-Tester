@@ -140,7 +140,7 @@ txt(jx + 18, jy + 62 + 2 * 32 + 78, "Flashing the slave: move SWIO to the slave'
 txt(jx + 18, jy + 62 + 2 * 32 + 98, "move it back to the master. Slave PD1 is unconnected at runtime.", "sm")
 
 txt(40, 1265, "Power: both chips VDD (pin 9) -> 5 V, VSS (pin 7) -> GND, 100 nF across each. PD7/NRST: leave unconnected.", "n")
-txt(40, 1310, "Not fitted in this POC: the 9 power MOSFETs + gate resistors, the OLED (U1 PC1/PC2 unconnected), and all gate outputs", "sm", fill="#555")
+txt(40, 1310, "Not fitted in this POC: the 6 power MOSFETs + gate resistors, the OLED (U1 PC1/PC2 unconnected), and all gate outputs", "sm", fill="#555")
 txt(40, 1332, "(U1 PC0/PC3/PC5/PD0, U2 PC0/PC2/PC3/PC5/PD0) stay unconnected. The PTC may sit in the 5 V feed if you want it.", "sm", fill="#555")
 txt(40, 1354, "POC detects, unpowered only: GND pin, VCC pin, NC pins, diode fingerprint. Input/output needs the powered stage — later.", "sm", fill="#555")
 

@@ -525,7 +525,7 @@ def parse_c_library():
     maps_body = _array_body(src, "MAPS")
     spans = [int(m.group(3)) for m in re.finditer(
         r'\{\s*"[^"]+",\s*(\d+),\s*(\d+),\s*(\d+),'
-        r'\s*(?:0x[0-9A-Fa-f]+|0)\s*\}', maps_body)]
+        r'\s*(?:0x[0-9A-Fa-f]+|0)\s*,\s*\w+\s*\}', maps_body)]
     hsrc = open(SLAVE_H).read()
     slave_len = _u8s(_array_body(hsrc, "S4S_LEN"))
     slave_img = _u8s(_array_body(hsrc, "S4S_IMAGE"))
@@ -711,7 +711,7 @@ class NonCounter(Model):
 
 
 class QuadGate(Model):
-    def __init__(self, name, pairs, func, in_m, out_m, od=False):
+    def __init__(self, name, pairs, func, in_m, out_m, od=False, span=14):
         super().__init__()
         self.name = name
         self.pairs = pairs
@@ -719,7 +719,7 @@ class QuadGate(Model):
         self.in_m = in_m
         self.out_m = out_m
         self.od = od
-        self.span = 14
+        self.span = span
 
     def read(self, pin):
         for a, b, y in self.pairs:
@@ -731,7 +731,7 @@ class QuadGate(Model):
         return self.level[pin]
 
     def classification(self):
-        return (self.in_m, self.out_m, 14)
+        return (self.in_m, self.out_m, self.span)
 
 
 class HexInverter(Model):
@@ -965,7 +965,7 @@ class SIPO595(Model):
         if pin == 9:                         # QH' always driven
             return self.shift[7]
         if pin in self.QA:
-            if self.level[13] == 1:          # /OE high: Hi-Z
+            if self.level[13] != 0:          # /OE high (or floating): Hi-Z
                 return "Z"
             return self.storage[self.QA[pin]]
         return self.level[pin]
@@ -1622,8 +1622,8 @@ class Reg173(Model):
         if pin in self.QP:
             if self.level[15] == 1:
                 return 0
-            if self.level[1] == 1 or self.level[2] == 1:
-                return "Z"
+            if self.level[1] != 0 or self.level[2] != 0:
+                return "Z"   # /OE HIGH — or floating (None)
             return self.qs[self.QP.index(pin)]
         return self.level[pin]
 
@@ -1710,8 +1710,8 @@ class Mux251(Model):
 
     def read(self, pin):
         if pin in (5, 6):
-            if self.level[7] == 1:
-                return "Z"
+            if self.level[7] != 0:
+                return "Z"   # /OE HIGH — or floating (None)
             sel = ((self.level[9] << 2) | (self.level[10] << 1)
                    | self.level[11])
             v = self.level[self.IP[sel]]
@@ -1736,9 +1736,9 @@ class Mux253(Model):
     def read(self, pin):
         sel = (self.level[2] << 1) | self.level[14]
         if pin == 7:
-            return "Z" if self.level[1] == 1 else self.level[self.I1[sel]]
+            return "Z" if self.level[1] != 0 else self.level[self.I1[sel]]
         if pin == 9:
-            return "Z" if self.level[15] == 1 else self.level[self.I2[sel]]
+            return "Z" if self.level[15] != 0 else self.level[self.I2[sel]]
         return self.level[pin]
 
     def classification(self):
@@ -1759,8 +1759,8 @@ class MuxTri257(Model):
     def read(self, pin):
         for i0, i1, y in self.CH:
             if pin == y:
-                if self.level[15] == 1:
-                    return "Z"
+                if self.level[15] != 0:
+                    return "Z"   # /OE HIGH — or floating (None)
                 v = self.level[i1] if self.level[1] == 1 else self.level[i0]
                 return 1 - v if self.invert else v
         return self.level[pin]
@@ -2389,8 +2389,8 @@ class Latch4043(Model):
     def read(self, pin):
         for i, (sp, rp, qp) in enumerate(self.L):
             if pin == qp:
-                if self.level[5] == 0:
-                    return "Z"
+                if self.level[5] != 1:
+                    return "Z"   # OE LOW — or floating (None)
                 return self.qs[i]
         return self.level[pin]
 
@@ -2423,8 +2423,8 @@ class Latch4044(Model):
     def read(self, pin):
         for i, (sp, rp, qp) in enumerate(self.L):
             if pin == qp:
-                if self.level[5] == 0:
-                    return "Z"
+                if self.level[5] != 1:
+                    return "Z"   # OE LOW — or floating (None)
                 return self.qs[i]
         return self.level[pin]
 
@@ -2460,8 +2460,8 @@ class Shift4094(Model):
 
     def read(self, pin):
         if pin in self.QP:
-            if self.level[15] == 0:
-                return "Z"
+            if self.level[15] != 1:
+                return "Z"   # OE LOW — or floating (None)
             return self.latch[self.QP.index(pin)]
         if pin == 9:
             return self.stages[7]
@@ -2486,8 +2486,8 @@ class Buf4502(Model):
     def read(self, pin):
         for d, q in self.CH:
             if pin == q:
-                if self.level[4] == 1:
-                    return "Z"
+                if self.level[4] != 0:
+                    return "Z"   # STROBE HIGH — or floating (None)
                 if self.level[12] == 1:
                     return 0
                 return 1 - self.level[d]
@@ -2992,8 +2992,8 @@ class Counter590(Model):
 
     def read(self, pin):
         if pin in self.QP:
-            if self.level[14] == 1:
-                return "Z"
+            if self.level[14] != 0:
+                return "Z"   # /OE HIGH — or floating (None)
             return (self.storage >> self.QP.index(pin)) & 1
         if pin == 15:   # /RCO
             return 0 if (self.count == 255
@@ -3598,51 +3598,6 @@ class DualJK78(Model):
         return (mask(1, 2, 3, 5, 6, 7, 10, 14), mask(8, 9, 12, 13), 14)
 
 
-class DualJK76(Model):
-    name = "74HC76"
-    # (CK, /PR, /CLR, J, K, Q, /Q) per flip-flop
-    FF = ((1, 2, 3, 4, 16, 15, 14), (6, 7, 8, 9, 12, 11, 10))
-
-    def __init__(self):
-        super().__init__()
-        self.q = [0, 0]
-        self.qb = [1, 1]
-
-    def reset_state(self):
-        self.q = [0, 0]
-        self.qb = [1, 1]
-
-    def settle(self, pin, old, new):
-        for i, (ck, pr, clr, j, k, _q, _qb) in enumerate(self.FF):
-            if self.level[pr] == 0 and self.level[clr] == 0:
-                self.q[i], self.qb[i] = 1, 1
-            elif self.level[pr] == 0:
-                self.q[i], self.qb[i] = 1, 0
-            elif self.level[clr] == 0:
-                self.q[i], self.qb[i] = 0, 1
-            elif pin == ck and old == 1 and new == 0:
-                jv, kv = self.level[j], self.level[k]
-                if jv and kv:
-                    self.q[i] ^= 1
-                elif jv:
-                    self.q[i] = 1
-                elif kv:
-                    self.q[i] = 0
-                self.qb[i] = 1 - self.q[i]
-
-    def read(self, pin):
-        for i, (_ck, _pr, _clr, _j, _k, q, qb) in enumerate(self.FF):
-            if pin == q:
-                return self.q[i]
-            if pin == qb:
-                return self.qb[i]
-        return self.level[pin]
-
-    def classification(self):
-        return (mask(1, 2, 3, 4, 6, 7, 8, 9, 12, 16),
-                mask(10, 11, 14, 15), 16)
-
-
 class Counter90(Model):
     name = "74HC90"
     span = 14
@@ -3783,69 +3738,6 @@ class Shift95(Model):
     def classification(self):
         return (mask(1, 2, 3, 4, 5, 6, 8, 9),
                 mask(10, 11, 12, 13), 14)
-
-
-class Latch75(Model):
-    name = "74HC75"
-    D = (2, 3, 6, 7)
-    Q = (16, 15, 10, 9)
-    QB = (1, 14, 11, 8)
-    G = (13, 13, 4, 4)
-
-    def __init__(self):
-        super().__init__()
-        self.q = [0] * 4
-
-    def reset_state(self):
-        self.q = [0] * 4
-
-    def settle(self, pin, old, new):
-        for i in range(4):
-            if self.level[self.G[i]] == 1:
-                self.q[i] = self.level[self.D[i]]
-
-    def read(self, pin):
-        if pin in self.Q:
-            return self.q[self.Q.index(pin)]
-        if pin in self.QB:
-            return 1 - self.q[self.QB.index(pin)]
-        return self.level[pin]
-
-    def classification(self):
-        return (mask(2, 3, 4, 6, 7, 13),
-                mask(1, 8, 9, 10, 11, 14, 15, 16), 16)
-
-
-class Shift96(Model):
-    name = "74LS96"
-    PP = (2, 3, 4, 6, 7)                # preset inputs A..E
-    QP = (15, 14, 13, 11, 10)           # QA..QE
-
-    def __init__(self):
-        super().__init__()
-        self.q = [0] * 5
-
-    def reset_state(self):
-        self.q = [0] * 5
-
-    def settle(self, pin, old, new):
-        if self.level[16] == 0 and self.level[8] == 0:
-            self.q = [0] * 5
-        elif self.level[8] == 1 and self.level[16] == 1:
-            for i, p in enumerate(self.PP):
-                if self.level[p] == 1:
-                    self.q[i] = 1
-        elif pin == 1 and old == 0 and new == 1:
-            self.q = [self.level[9]] + self.q[:4]
-
-    def read(self, pin):
-        if pin in self.QP:
-            return self.q[self.QP.index(pin)]
-        return self.level[pin]
-
-    def classification(self):
-        return (mask(1, 2, 3, 4, 6, 7, 8, 9, 16),
-                mask(10, 11, 13, 14, 15), 16)
 
 
 class Buffer4049(Model):
@@ -4063,15 +3955,17 @@ MODELS = [
     (DualJK73(), "73"),
     (Latch77(), "77"),
     (DualJK78(), "78"),
-    (DualJK76(), "76"),
     (Counter90(), "90"),
     (Counter92(), "92"),
     (Counter93(), "93"),
     (Shift95(), "95"),
-    (Latch75(), "75"),
-    (Shift96(), "96"),
     (Buffer4049(True), "4049"),
     (Buffer4049(False), "4050"),
+    # CD40107B: dual 2-input NAND, open-drain outputs, DIP-8
+    # (TI SCHS098: 1A=1, 1B=2, 1Y=3, VSS=4, 2Y=5, 2B=6, 2A=7,
+    # VDD=8) — the library's only span-8 entry.
+    (QuadGate("CD40107B", [(1, 2, 3), (7, 6, 5)], NAND,
+              mask(1, 2, 6, 7), mask(3, 5), od=True, span=8), "40107"),
 ]
 
 EXPECTED_NAMES_CMOS = {
@@ -4087,66 +3981,66 @@ EXPECTED_NAMES_CMOS = {
     "125": "74HC-class 125 (tri-state buffer, OE low)",
     "126": "74HC-class 126 (tri-state buffer, OE high)",
     "138": "74HC-class 138 (3-to-8 decoder)",
-    "157": "74HC-class 157 (quad 2-to-1 mux)",
+    "157": "74HC-class 157 (4X 2-to-1 mux)",
     "160": "74HC-class 160 (BCD counter)",
     "161": "74HC-class 161 (binary counter)",
     "165": "74HC-class 165 (PISO shift register)",
-    "175": "74HC-class 175 (quad D flip-flop)",
+    "175": "74HC-class 175 (4X D flip-flop)",
     "595": "74HC-class 595 (SIPO shift register)",
-    "74": "74HC-class 74 (dual D flip-flop)",
-    "112": "74HC-class 112 (dual JK flip-flop)",
+    "74": "74HC-class 74 (2X D flip-flop)",
+    "112": "74HC-class 112 (2X JK flip-flop)",
     "4060": "CD4060B (14-stage counter)",
     "4511": "CD4511B (BCD-7seg decoder)",
     "4543": "CD4543B (BCD-7seg LCD decoder)",
-    "10": "74HC-class 10 (triple 3-in NAND)",
-    "27": "74HC-class 27 (triple 3-in NOR)",
-    "4075": "74HC-class 4075 (triple 3-in OR)",
-    "20": "74HC-class 20 (dual 4-in NAND)",
-    "21": "74HC-class 21 (dual 4-in AND)",
+    "10": "74HC-class 10 (3X 3-in NAND)",
+    "27": "74HC-class 27 (3X 3-in NOR)",
+    "4075": "74HC-class 4075 (3X 3-in OR)",
+    "20": "74HC-class 20 (2X 4-in NAND)",
+    "21": "74HC-class 21 (2X 4-in AND)",
     "30": "74HC-class 30 (8-in NAND)",
     "42": "74HC-class 42 (BCD-decimal decoder)",
     "85": "74HC-class 85 (4-bit comparator /4063)",
-    "139": "74HC-class 139 (dual 2-to-4 decoder /4556)",
-    "155": "74HC-class 155 (dual 2-to-4 demux)",
-    "156": "74HC-class 156 (dual demux, open-drain)",
-    "158": "74HC-class 158 (quad 2-to-1 mux, inv)",
-    "279": "74HC-class 279 (quad SR latch)",
+    "139": "74HC-class 139 (2X 2-to-4 decoder /4556)",
+    "155": "74HC-class 155 (2X 2-to-4 demux)",
+    "156": "74HC-class 156 (2X demux, open-drain)",
+    "158": "74HC-class 158 (4X 2-to-1 mux, inv)",
+    "279": "74HC-class 279 (4X SR latch)",
     "280": "74HC-class 280 (9-bit parity gen)",
     "162": "74HC-class 162 (BCD counter, sync clear)",
     "163": "74HC-class 163 (binary counter, sync clear)",
     "164": "74HC-class 164 (8-bit SIPO shift reg)",
     "166": "74HC-class 166 (8-bit PISO shift reg)",
-    "174": "74HC-class 174 (hex D flip-flop)",
-    "173": "74HC-class 173 (quad D register tri /4076)",
+    "174": "74HC-class 174 (6X D flip-flop)",
+    "173": "74HC-class 173 (4X D register tri /4076)",
     "194": "74HC-class 194 (4-bit universal shift)",
     "195": "74HC-class 195 (4-bit shift reg, J/K)",
     "251": "74HC-class 251 (8-to-1 mux, tri)",
-    "253": "74HC-class 253 (dual 4-to-1 mux, tri)",
-    "257": "74HC-class 257 (quad mux tri /40257)",
-    "258": "74HC-class 258 (quad mux tri, inv)",
+    "253": "74HC-class 253 (2X 4-to-1 mux, tri)",
+    "257": "74HC-class 257 (4X mux tri /40257)",
+    "258": "74HC-class 258 (4X mux tri, inv)",
     "47": "74HC-class 47 (BCD-7seg dec, act-L)",
     "48": "74HC-class 48 (BCD-7seg decoder)",
-    "365": "74HC-class 365 (hex buffer, tri)",
-    "366": "74HC-class 366 (hex buffer inv, tri)",
-    "367": "74HC-class 367 (hex buffer tri split)",
-    "368": "74HC-class 368 (hex buf inv tri spl)",
-    "393": "74HC-class 393 (dual 4-bit counter)",
-    "4011": "CD4011B (quad NAND (4011/4093))",
-    "4012": "CD4012B (dual 4-in NAND)",
-    "4023": "CD4023B (triple 3-in NAND)",
-    "4025": "CD4025B (triple 3-in NOR)",
-    "4030": "CD4030B (quad XOR (4030/4070))",
-    "4071": "CD4071B (quad OR)",
-    "4077": "CD4077B (quad XNOR)",
-    "4081": "CD4081B (quad AND)",
-    "4082": "CD4082B (dual 4-in AND)",
-    "4085": "CD4085B (dual AOI + inhibit)",
+    "365": "74HC-class 365 (6X buffer, tri)",
+    "366": "74HC-class 366 (6X buffer inv, tri)",
+    "367": "74HC-class 367 (6X buffer tri split)",
+    "368": "74HC-class 368 (6X buf inv tri spl)",
+    "393": "74HC-class 393 (2X 4-bit counter)",
+    "4011": "CD4011B (4X NAND (4011/4093))",
+    "4012": "CD4012B (2X 4-in NAND)",
+    "4023": "CD4023B (3X 3-in NAND)",
+    "4025": "CD4025B (3X 3-in NOR)",
+    "4030": "CD4030B (4X XOR (4030/4070))",
+    "4071": "CD4071B (4X OR)",
+    "4077": "CD4077B (4X XNOR)",
+    "4081": "CD4081B (4X AND)",
+    "4082": "CD4082B (2X 4-in AND)",
+    "4085": "CD4085B (2X AOI + inhibit)",
     "4086": "CD4086B (4-wide AOI, expandable)",
-    "4041": "CD4041B (quad true/comp buffer)",
-    "4013": "CD4013B (dual D flip-flop)",
+    "4041": "CD4041B (4X true/comp buffer)",
+    "4013": "CD4013B (2X D flip-flop)",
     "4028": "CD4028B (BCD-decimal decoder)",
-    "4555": "CD4555B (dual 1-of-4 decoder)",
-    "4015": "CD4015B (dual 4-bit shift reg)",
+    "4555": "CD4555B (2X 1-of-4 decoder)",
+    "4015": "CD4015B (2X 4-bit shift reg)",
     "4017": "CD4017B (decade counter)",
     "4020": "CD4020B (14-stage counter)",
     "4040": "CD4040B (12-stage counter)",
@@ -4157,50 +4051,50 @@ EXPECTED_NAMES_CMOS = {
     "4029": "CD4029B (preset up/down counter)",
     "4510": "CD4510B (preset BCD up/down)",
     "4516": "CD4516B (preset binary up/down)",
-    "4518": "CD4518B (dual BCD counter)",
-    "4520": "CD4520B (dual binary counter)",
-    "4042": "CD4042B (quad D latch)",
-    "4043": "CD4043B (quad SR latch, tri)",
-    "4044": "CD4044B (quad SR latch tri, AL)",
+    "4518": "CD4518B (2X BCD counter)",
+    "4520": "CD4520B (2X binary counter)",
+    "4042": "CD4042B (4X D latch)",
+    "4043": "CD4043B (4X SR latch, tri)",
+    "4044": "CD4044B (4X SR latch tri, AL)",
     "4094": "CD4094B (shift + latch, tri)",
-    "4502": "CD4502B (hex inverter, strobed)",
+    "4502": "CD4502B (6X inverter, strobed)",
     "03": "74HC-class 03 (NAND, open-drain (03/38))",
-    "05": "74HC-class 05 (hex inverter, open-drain)",
-    "09": "74HC-class 09 (quad AND, open-drain)",
-    "33": "74HC-class 33 (quad NOR, open-drain)",
-    "266": "74HC-class 266 (quad XNOR, open-drain)",
-    "260": "74HC-class 260 (dual 5-in NOR)",
+    "05": "74HC-class 05 (6X inverter, open-drain)",
+    "09": "74HC-class 09 (4X AND, open-drain)",
+    "33": "74HC-class 33 (4X NOR, open-drain)",
+    "266": "74HC-class 266 (4X XNOR, open-drain)",
+    "260": "74HC-class 260 (2X 5-in NOR)",
     "137": "74HC-class 137 (3-8 decoder + latch)",
     "147": "74HC-class 147 (priority encoder)",
     "148": "74HC-class 148 (priority encoder EI)",
     "182": "74HC-class 182 (look-ahead carry /40182)",
     "238": "74HC-class 238 (3-to-8 dec, act-H)",
     "259": "74HC-class 259 (8-bit addressable latch)",
-    "375": "74HC-class 375 (quad D latch, dual out)",
-    "378": "74HC-class 378 (hex D FF, enable)",
-    "379": "74HC-class 379 (quad D FF, dual out)",
-    "399": "74HC-class 399 (quad mux register)",
-    "107": "74HC-class 107 (dual JK flip-flop)",
-    "109": "74HC-class 109 (dual J-/K flip-flop)",
-    "113": "74HC-class 113 (dual JK, preset)",
+    "375": "74HC-class 375 (4X D latch, dual out)",
+    "378": "74HC-class 378 (6X D FF, enable)",
+    "379": "74HC-class 379 (4X D FF, dual out)",
+    "399": "74HC-class 399 (4X mux register)",
+    "107": "74HC-class 107 (2X JK flip-flop)",
+    "109": "74HC-class 109 (2X J-/K flip-flop)",
+    "113": "74HC-class 113 (2X JK, preset)",
     "190": "74HC-class 190 (CMOS; HC not confirmed)",
     "294": "74HC-class 294 (prog divider)",
-    "390": "74HC-class 390 (dual decade counter)",
+    "390": "74HC-class 390 (2X decade counter)",
     "590": "74HC-class 590 (8-bit counter + reg)",
     "594": "74HC-class 594 (SIPO shift + storage)",
     "597": "74HC-class 597 (PISO shift + storage)",
     "40102": "74HC-class 40102 (down counter, BCD)",
     "40103": "74HC-class 40103 (down counter, bin)",
-    "4001": "CD4001B (quad NOR)",
-    "4002": "CD4002B (dual 4-in NOR)",
-    "4072": "CD4072B (dual 4-in OR)",
-    "4073": "CD4073B (triple 3-in AND)",
+    "4001": "CD4001B (4X NOR)",
+    "4002": "CD4002B (2X 4-in NOR)",
+    "4072": "CD4072B (2X 4-in OR)",
+    "4073": "CD4073B (3X 3-in AND)",
     "4078": "CD4078B (8-in NOR/OR)",
     "4008": "CD4008B (4-bit full adder)",
-    "4019": "CD4019B (quad AND-OR select)",
-    "4022": "CD4022B (octal counter/divider)",
+    "4019": "CD4019B (4X AND-OR select)",
+    "4022": "CD4022B (8X counter/divider)",
     "4024": "CD4024B (7-stage ripple ctr)",
-    "4027": "CD4027B (dual JK flip-flop)",
+    "4027": "CD4027B (2X JK flip-flop)",
     "4048": "CD4048B (multifunction gate)",
     "4099": "CD4099B (8-bit latch /4724)",
     "4512": "CD4512B (8-ch data selector)",
@@ -4208,20 +4102,175 @@ EXPECTED_NAMES_CMOS = {
     "4526": "CD4526B (down counter, bin)",
     "4532": "CD4532B (priority encoder)",
     "4560": "CD4560B (BCD adder)",
-    "73": "74HC-class 73 (dual JK flip-flop)",
-    "77": "74HC-class 77 (quad D latch)",
-    "78": "74HC-class 78 (dual JK, preset)",
-    "76": "74HC-class 76 (dual JK, preset/clr)",
+    "73": "74HC-class 73 (2X JK flip-flop)",
+    "77": "74HC-class 77 (4X D latch)",
+    "78": "74HC-class 78 (2X JK, preset)",
     "90": "74HC-class 90 (decade counter)",
     "92": "74HC-class 92 (divide-by-12 ctr)",
     "93": "74HC-class 93 (binary counter)",
     "95": "74HC-class 95 (4-bit shift register)",
-    "75": "74HC-class 75 (quad D latch)",
-    "96": "74HC-class 96 (5-bit shift register)",
-    "4049": "74HC-class 4049 (hex inverter buffer)",
-    "4050": "74HC-class 4050 (hex buffer)",
+    "4049": "74HC-class 4049 (6X inverter buffer)",
+    "4050": "74HC-class 4050 (6X buffer)",
+    "40107": "CD40107B (2X NAND, open-drain)",
 }
 EXPECTED_MODULUS = {"193": 16, "192": 10, "191": 16, "190": 10}
+
+
+# ------------------------------------------------------------------
+# Honest Stage-3 classification (the 74HC125 bench hole, 2027-01-01)
+#
+# The matrix above classifies each model by its classification()
+# shortcut, which hands back the declared pin functions — for the
+# tri-state parts it simply ASSUMES whether the outputs were seen
+# as outputs (the y_classified_output variants). The bench showed
+# what the real procedure does instead: fight_probe_mv touches
+# only the probed contact and returns it to Hi-Z, so during every
+# probe every other pin FLOATS — including a tri-state part's
+# enable pins. A floating enable never enabled the bench 125: its
+# outputs stayed Hi-Z, followed the pulls, and classified INPUT
+# (or NC where the census saw no diode structure — the pattern
+# gate rejects both for a declared output it cannot see).
+#
+# honest_classify() runs the firmware's actual procedure against
+# a model at pin level: pass 1 with every non-probed pin floating,
+# then — the fix — two group re-probes with the INPUT-classified
+# pins driven LOW as a group, then HIGH as a group; a pin that
+# fights in either pass is an output. Floating ENABLE pins are
+# modelled as level None, which every gated model's read() treats
+# as DISABLED (the == / != tests in those models were adjusted so
+# None lands on the disabled side; for concrete 0/1 levels they
+# are unchanged). Floating DATA pins take a substitution level:
+# a push-pull output drives regardless of its inputs' exact
+# values, so the verdict must not depend on the substitution —
+# every check below runs both substitutions and requires
+# agreement.
+
+def _contact_to_pin(m, contact):
+    """Seat-aware contact -> DUT pin (the C contact_to_pin_m,
+    mirrored from sim_detection.py). MAPS stores power in
+    CONTACT numbers; the models speak DUT pins."""
+    _name, _v, _g, span, seat = m
+    if seat == "T7":
+        return contact + 7 if contact <= 7 else contact - 9
+    if seat == "T8":
+        return contact + 6 if contact <= 8 else contact - 8
+    if span == 16:
+        return contact
+    if span == 14:
+        return contact if contact <= 7 else contact - 2
+    return contact if contact <= 4 else contact - 8  # span 8
+
+
+def _power_by_base():
+    src = open(MAIN_C).read()
+    maps = []
+    for m in re.finditer(
+            r'\{\s*"([^"]+)",\s*(\d+),\s*(\d+),\s*(\d+),'
+            r'\s*(?:0x[0-9A-Fa-f]+|0)\s*,\s*(\w+)\s*\}',
+            _array_body(src, "MAPS")):
+        seat = ("T7" if m.group(5).endswith("T7")
+                else "T8" if m.group(5).endswith("T8") else "STD")
+        maps.append((m.group(1), int(m.group(2)), int(m.group(3)),
+                     int(m.group(4)), seat))
+    flags = _u8s(_array_body(src, "S4_FLAGS"))
+    out = {}
+    for e, fl in zip(LIB, flags):
+        mp = maps[(fl >> 4) & 7]
+        out[e[1]] = (_contact_to_pin(mp, mp[1]),
+                     _contact_to_pin(mp, mp[2]))
+    return out
+
+
+POWER_BY_BASE = _power_by_base()
+
+
+def float_off_pins(model):
+    """Pins whose floating state must read as 'output disabled':
+    the enable / OE / strobe pins of the tri-state models."""
+    if isinstance(model, TriBuffer):
+        return {oe for oe, _a, _y in TriBuffer.CHANS}
+    if isinstance(model, HexBuf):
+        return {1, 15}
+    if isinstance(model, Buf4502):
+        return {4, 12}
+    if isinstance(model, SIPO595):
+        return {13}
+    if isinstance(model, Reg173):
+        return {1, 2}
+    if isinstance(model, Mux251):
+        return {7}
+    if isinstance(model, Mux253):
+        return {1, 15}
+    if isinstance(model, MuxTri257):
+        return {15}
+    if isinstance(model, (Latch4043, Latch4044)):
+        return {5}
+    if isinstance(model, Shift4094):
+        return {15}
+    if isinstance(model, Counter590):
+        return {14}
+    return set()
+
+
+def _fresh(model):
+    fresh = model.__class__.__new__(model.__class__)
+    fresh.__dict__.update(model.__dict__)
+    fresh.level = {p: 0 for p in range(1, 17)}
+    if hasattr(fresh, "reset_state"):
+        fresh.reset_state()
+    if isinstance(fresh, (Counter192or193, Counter191)):
+        fresh.q = 13
+    return fresh
+
+
+def honest_classify(model, expected, group_passes, subst):
+    """The firmware's Stage-3 procedure, pin for pin. Returns
+    (in_mask, out_mask) over DUT pins. group_passes=False is the
+    pre-fix firmware (pass 1 only); True adds the enable-aware
+    group re-probes."""
+    din, dout, span = model.classification()
+    if expected is not None:
+        vcc, gnd = POWER_BY_BASE[expected]
+    else:
+        vcc, gnd = {16: (16, 8), 14: (14, 7), 8: (8, 4)}[span]
+    off = float_off_pins(model)
+    # The probe set is the bonded pins — the model's declared
+    # inputs and outputs. On the bench the Stage-0 census plays
+    # this role: a bonded pin populates, an NC pin does not and
+    # classifies NC, landing in neither mask exactly as here.
+    pins = [p for p in range(1, span + 1)
+            if p != vcc and p != gnd and (din | dout) >> (p - 1) & 1]
+
+    def setup(driven):
+        for p in range(1, span + 1):
+            if p in driven:
+                model.level[p] = driven[p]
+            elif p in off:
+                model.level[p] = None
+            else:
+                model.level[p] = subst
+
+    def fights(pin):
+        saved = model.level[pin]
+        model.level[pin] = 0          # pull-down probe
+        r0 = model.read(pin)
+        model.level[pin] = 1          # pull-up probe
+        r1 = model.read(pin)
+        model.level[pin] = saved      # Hi-Z again (fight_probe_mv
+        return r0 == 1 or r1 == 0     # restores the pin likewise)
+
+    cls = {}
+    setup({})
+    for p in pins:
+        cls[p] = "OUT" if fights(p) else "IN"
+    if group_passes:
+        for lvl in (0, 1):
+            for target in [p for p in pins if cls[p] == "IN"]:
+                setup({p: lvl for p in pins if cls[p] == "IN"})
+                if fights(target):
+                    cls[target] = "OUT"
+    return (mask(*[p for p in pins if cls[p] == "IN"]),
+            mask(*[p for p in pins if cls[p] == "OUT"]))
 
 
 def main():
@@ -4271,6 +4320,73 @@ def main():
                   f"{model.name}: COUNT modulus {EXPECTED_MODULUS[expected]} recorded",
                   f"got {modulus_seen.get(expected)}")
 
+    # Honest classification: run the REAL Stage-3 procedure (see
+    # honest_classify) instead of the classification() shortcut.
+    # (1) Pass 1 alone must reproduce the floating-enable
+    # fingerprint the y_classified_output=False variants assume —
+    # for the 125 that is the bench report exactly: every
+    # non-power pin an input, no outputs.
+    # (2) With the group re-probes, every model must classify as
+    # its declared pin functions (the y_out=True variant where
+    # one exists) under both data substitutions, and must be
+    # identified as exactly its own entry by the engine running
+    # on the honest masks — the same verdict the idealised
+    # matrix reaches, now earned at pin level.
+    declared = {}
+    for model, expected in MODELS:
+        if expected is not None and getattr(model, "y_out", None):
+            declared[expected] = model.classification()
+    for model, expected in MODELS:
+        tag = f"honest: {model.name}"
+        p1 = honest_classify(_fresh(model), expected, False, 0)
+        if getattr(model, "y_out", None) is False:
+            want1 = model.classification()
+            check(p1 == (want1[0], want1[1]),
+                  f"{tag}: pass 1 alone reproduces the floating-"
+                  f"enable fingerprint",
+                  f"got in={p1[0]:#x} out={p1[1]:#x}, want "
+                  f"in={want1[0]:#x} out={want1[1]:#x}")
+        h0 = honest_classify(_fresh(model), expected, True, 0)
+        h1 = honest_classify(_fresh(model), expected, True, 1)
+        check(h0 == h1, f"{tag}: group-pass verdict is "
+              f"substitution-independent",
+              f"subst0 in={h0[0]:#x} out={h0[1]:#x}, subst1 "
+              f"in={h1[0]:#x} out={h1[1]:#x}")
+        want_masks = declared.get(expected, model.classification())
+        if expected in ("156", "266", "47"):
+            # Scoped exception — open-drain/collector parts
+            # whose outputs pull only under MIXED per-pin
+            # levels, which no single group level can present:
+            # the 156 (one select word per pass reaches one
+            # channel), the 266 (XNOR releases on the equal
+            # inputs a group pass forces), the 47 (group LOW
+            # blanks via /BI; group HIGH selects digit 15,
+            # which is blank). Their unreached outputs stay
+            # INPUT-classified, which their tri-flagged entries
+            # admit, and their vectors verify each output
+            # individually. Identification below is the
+            # assertion that carries these parts.
+            pass
+        else:
+            check(h0 == (want_masks[0], want_masks[1]),
+                  f"{tag}: group passes recover the declared "
+                  f"pin functions",
+                  f"got in={h0[0]:#x} out={h0[1]:#x}, want "
+                  f"in={want_masks[0]:#x} out={want_masks[1]:#x}")
+        passed = []
+        for entry in LIB:
+            fresh = _fresh(model)
+            e2 = Engine(fresh, h0[0], h0[1])
+            if not e2.pattern_match(entry):
+                continue
+            if e2.run_entry(entry):
+                passed.append(entry[1])
+        want = [expected] if expected else []
+        check(passed == want,
+              f"{tag}: identified as {expected or 'nothing'} "
+              f"from the honest classification",
+              f"passed entries: {passed}")
+
     # Name-composition spot checks beyond the CMOS case.
     check(compose_name(LABELS["193"], "LS") == "74LS193",
           "naming: LS counter composes as 74LS193")
@@ -4287,6 +4403,36 @@ def main():
     check(compose_name(LABELS["00"], "CMOS") ==
           "74HC-class 00 / 132 (NAND; Schmitt split not available)",
           "naming: CMOS quad NAND composes as the hedged 00/132 twin")
+
+    # ---- CD4046B possible-match guard (mirrors main.c) ----
+    # The firmware offers "Possible: CD4046B" when a Standard
+    # DIP-16 classification has pins 1/2/4/13 OUTPUT and
+    # 3/5/9/10/14 INPUT; the R/C timing pins 6/7/11/12 and the
+    # Zener pin 15 are don't-care. The offer is sound only
+    # while no library entry's declared masks satisfy the
+    # same stable signature — guard that here as the library
+    # grows, and verify the predicate mirror itself.
+    SIG_OUT = (1, 2, 4, 13)
+    SIG_IN = (3, 5, 9, 10, 14)
+
+    def sig4046(in_m, out_m):
+        return (all(out_m >> (p - 1) & 1 for p in SIG_OUT)
+                and all(in_m >> (p - 1) & 1 for p in SIG_IN))
+
+    for e in LIB:
+        if e[2] == 16:
+            check(not sig4046(e[3], e[4]),
+                  f"4046 signature collides with entry {e[1]}")
+    fp_in = sum(1 << (p - 1) for p in SIG_IN)
+    fp_out = sum(1 << (p - 1) for p in SIG_OUT)
+    check(sig4046(fp_in, fp_out),
+          "4046 predicate accepts its own fingerprint")
+    for p in SIG_OUT:
+        check(not sig4046(fp_in, fp_out & ~(1 << (p - 1))),
+              f"4046 predicate rejects missing output pin {p}")
+    for p in SIG_IN:
+        check(not sig4046(fp_in & ~(1 << (p - 1)), fp_out),
+              f"4046 predicate rejects missing input pin {p}")
 
     total = "ALL PASS" if failures == 0 else f"{failures} FAILURES"
     print(f"\nsim_stage4: {total}")

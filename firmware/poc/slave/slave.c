@@ -13,11 +13,14 @@
  * master assembles and executes exactly the image it has always
  * consumed, and this chip still never runs a test).
  *
- * ONE power gate is fitted in this POC build: Q9, the VCC switch
- * for contact 16 — CJ2301 (P-channel, active LOW) on PC0, with a
- * 100 kohm pull-up holding it OFF whenever this chip is in reset.
- * The gate latch is preloaded HIGH (OFF) before PC0 becomes an
- * output, before any bus activity (plan §6 bring-up rule).
+ * TWO power gates are fitted on this chip (6-gate design): Q9,
+ * the VCC switch for contact 16 (T1) — CJ2301 (P-channel, active
+ * LOW) on PC0 — and Q2, the VCC switch for contact 13 (T4) —
+ * CJ2301 on PD0. Each has a 100 kohm pull-up holding it OFF
+ * whenever this chip is in reset. Both gate latches are
+ * preloaded HIGH (OFF) before the pins become outputs, before
+ * any bus activity (plan §6 bring-up rule). The remaining gates
+ * (VCC contact 1 and all three GND switches) live on the master.
  *
  * Safety rule (plan §5, protocol layer): if no valid frame of any
  * kind arrives for 500 ms, force ALL_OFF — every channel Hi-Z and
@@ -30,9 +33,9 @@
  * hung — the IWDG resets the chip; every pin returns to input and
  * the gate's pull-up drops Q9.
  *
- * The channels only ever pull/drive through 330 ohm; the gate is
- * the only thing here that can power the DUT, and it is driven
- * exclusively by apply_gate() below.
+ * The channels only ever pull/drive through 330 ohm; the gates
+ * are the only things here that can power the DUT, and they are
+ * driven exclusively by apply_gates() below.
  */
 #ifndef SLAVE_BUILD
 #error "slave.c must be built with -DSLAVE_BUILD=1 (see its Makefile)"
@@ -47,32 +50,41 @@
                             * images (tools/gen_library.py) */
 
 #define BUTTON_PIN PC1 /* press = LOW, internal pull-up (plan App. A) */
-#define GATE_VCC_PIN PC0 /* Q9 gate: CJ2301 VCC C16, active LOW,
-                          * 100k pull-up = OFF at reset (pinmap-v4) */
+#define GATE_VCC16_PIN PC0 /* Q9 gate: CJ2301 VCC C16 (T1), active
+                            * LOW, 100k pull-up = OFF at reset */
+#define GATE_VCC13_PIN PD0 /* Q2 gate: CJ2301 VCC C13 (T4), active
+                            * LOW, 100k pull-up = OFF at reset */
 
 static uint8_t cur_mode[NCHAN]; /* shadow, for the watchdog state check */
 static uint8_t wd_tripped;      /* sticky: watchdog forced ALL_OFF (POLL status) */
-static uint8_t gate_vcc_on;     /* the gate output latch's state (1 = ON) */
+static uint8_t gate_bits;       /* the applied GATE_BIT_* mask (SET_GATES state) */
 
-/* The ONLY writer of the gate pin after gate_init(). */
-static void apply_gate(int on)
+/* The ONLY writer of the gate pins after gate_init(). The byte
+ * is the complete desired gate state: bit set = that VCC switch
+ * ON (gate driven LOW, P-channel). */
+static void apply_gates(uint8_t bits)
 {
-	funDigitalWrite(GATE_VCC_PIN, on ? FUN_LOW : FUN_HIGH);
-	gate_vcc_on = on ? 1 : 0;
+	bits &= (uint8_t)(GATE_BIT_VCC16 | GATE_BIT_VCC13);
+	funDigitalWrite(GATE_VCC16_PIN, (bits & GATE_BIT_VCC16) ? FUN_LOW : FUN_HIGH);
+	funDigitalWrite(GATE_VCC13_PIN, (bits & GATE_BIT_VCC13) ? FUN_LOW : FUN_HIGH);
+	gate_bits = bits;
 }
 
 /*
  * Plan §6 bring-up: the port clocks are already on (funGpioInitAll
- * ran first); preload the output latch to OFF — HIGH for this
- * P-channel gate — BEFORE setting PC0 to output mode. The latch
- * resets to 0, so enabling output mode first would drive the gate
- * LOW and apply VCC before anything else in the system ran.
+ * ran first); preload the output latches to OFF — HIGH for these
+ * P-channel gates — BEFORE setting the pins to output mode. The
+ * latches reset to 0, so enabling output mode first would drive
+ * the gates LOW and apply VCC before anything else in the system
+ * ran.
  */
 static void gate_init(void)
 {
-	funDigitalWrite(GATE_VCC_PIN, FUN_HIGH); /* OFF */
-	funPinMode(GATE_VCC_PIN, GPIO_CFGLR_OUT_10Mhz_PP);
-	gate_vcc_on = 0;
+	funDigitalWrite(GATE_VCC16_PIN, FUN_HIGH); /* OFF */
+	funDigitalWrite(GATE_VCC13_PIN, FUN_HIGH); /* OFF */
+	funPinMode(GATE_VCC16_PIN, GPIO_CFGLR_OUT_10Mhz_PP);
+	funPinMode(GATE_VCC13_PIN, GPIO_CFGLR_OUT_10Mhz_PP);
+	gate_bits = 0;
 }
 
 /* IWDG CTLR key values (CH32V003 reference manual; the vendored
@@ -129,7 +141,7 @@ static void iwdg_feed(void)
 
 static void apply_all_off(void)
 {
-	apply_gate(0); /* VCC off before anything else (plan §6) */
+	apply_gates(0); /* VCC off before anything else (plan §6) */
 	chan_all_hiz();
 	for (int i = 0; i < NCHAN; i++) cur_mode[i] = CHMODE_HIZ;
 }
@@ -493,14 +505,16 @@ int main(void)
 				pay[0] = (funDigitalRead(BUTTON_PIN) == FUN_LOW) ? 1 : 0;
 				pay[1] = (uint8_t)((all_hiz() ? POLL_STATUS_HIZ : 0) |
 				                   (wd_tripped ? POLL_STATUS_WDTRIP : 0) |
-				                   (gate_vcc_on ? POLL_STATUS_VCC_ON : 0));
+				                   ((gate_bits & GATE_BIT_VCC16) ? POLL_STATUS_VCC_ON : 0) |
+				                   ((gate_bits & GATE_BIT_VCC13) ? POLL_STATUS_VCC13_ON : 0));
 				reply(CMD_POLL, pay, 2);
 				break;
 			}
 			case CMD_SET_GATES:
 				if (f.len == 1) {
-					/* Only bit0 exists in this build (VCC C16). */
-					apply_gate(f.payload[0] & GATE_BIT_VCC16);
+					/* The byte is the full slave-gate state:
+					 * bit0 = VCC C16 (T1), bit1 = VCC C13 (T4). */
+					apply_gates(f.payload[0]);
 					uint8_t ack = BUS_ACK;
 					reply(CMD_SET_GATES, &ack, 1);
 				}
@@ -581,10 +595,10 @@ int main(void)
 		/* r == -1 (bad CRC) and r == 0 (timeout): silence either way. */
 
 		/* Protocol watchdog: 500 ms without a valid frame ->
-		 * ALL_OFF (channels Hi-Z AND the VCC gate off). The gate
+		 * ALL_OFF (channels Hi-Z AND the VCC gates off). A gate
 		 * counts as "not off" even when every channel is Hi-Z:
 		 * a powered DUT must never be left behind by a dead bus. */
-		if ((!all_hiz() || gate_vcc_on) &&
+		if ((!all_hiz() || gate_bits) &&
 		    (uint32_t)(bus_now() - last_valid) > BUS_MS(500)) {
 			apply_all_off();
 			wd_tripped = 1;

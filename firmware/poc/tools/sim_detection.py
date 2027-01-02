@@ -20,22 +20,22 @@ settled Rev-3 polarities — the same ones the firmware measures):
 
 The analysis below is a line-for-line transliteration of the C:
 same thresholds (GND-clamp iff mV > 3800, VCC-clamp iff mV < 1200),
-same populated rule, span rule, clear-winner node rule
-(pick_node), map table and contact->pin translation.
+same populated rule, seat-aware span rule, clear-winner node rule
+(pick_node), map table (6-gate design: the two rotated DIP-14
+seats share VCC T4 / GND B4 and are split by the populated set
+fitting the seat) and seat-aware contact->pin translation.
 """
 
 GND_CLAMP_MV = 3800
 VCC_CLAMP_MV = 1200
 
-MAPS = [  # (name, vcc contact, gnd contact, span, nc contacts)
-    ("Standard DIP-16",               16,  8, 16, set()),
-    ("Standard DIP-14",               16,  7, 14, set()),
-    ("Standard DIP-8", 16,  4,  8, set()),
-    ("74x73 / 74x77",                  4, 13, 14, set()),
-    ("74x90 / 92 / 93",                5, 12, 14, set()),
-    ("74x76",                          5, 13, 16, set()),
-    ("CD4049 / CD4050",                1,  8, 16, {13, 16}),
-    ("74x75 / 74x96",                  5, 12, 16, set()),
+MAPS = [  # (name, vcc contact, gnd contact, span, nc contacts, seat)
+    ("Standard DIP-16",  16, 8, 16, set(), "STD"),
+    ("Standard DIP-14",  16, 7, 14, set(), "STD"),
+    ("DIP-8 CD40107",    16, 4,  8, set(), "STD"),
+    ("Rotated 73/77/78", 13, 4, 14, set(), "T7"),
+    ("Rotated 90/92/93", 13, 4, 14, set(), "T8"),
+    ("CD4049 / CD4050",   1, 8, 16, {13, 16}, "STD"),
 ]
 
 SPAN_SETS = {
@@ -43,6 +43,15 @@ SPAN_SETS = {
     14: {1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16},
     16: set(range(1, 17)),
 }
+
+
+def seat_set(seat, span):
+    """Contacts a part in this seat can populate (the C seat_mask)."""
+    if seat == "T7":
+        return {1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16}
+    if seat == "T8":
+        return set(range(2, 16))
+    return SPAN_SETS[span]
 
 
 def in_span(contact, span):
@@ -57,6 +66,18 @@ def contact_to_pin(contact, span):
     if span == 14:
         return contact if contact <= 7 else contact - 2
     return contact if contact <= 4 else contact - 8  # span 8: pin = contact-(16-8)
+
+
+def contact_to_pin_m(m, contact):
+    """Seat-aware contact -> DUT pin (the C contact_to_pin_m)."""
+    _name, _v, _g, span, _nc, seat = m
+    if contact not in seat_set(seat, span):
+        return -1
+    if seat == "T7":
+        return contact + 7 if contact <= 7 else contact - 9
+    if seat == "T8":
+        return contact + 6 if contact <= 8 else contact - 8
+    return contact_to_pin(contact, span)
 
 
 def synth_matrices(populated, vcc, gnd, cmos=True):
@@ -113,12 +134,15 @@ def analyze(gnd_mv, vcc_mv):
     pop_count = sum(populated.values())
     if pop_count == 0:
         return {"verdict": "No chip detected"}
+    pop = {c for c in range(1, 17) if populated[c]}
 
+    # Span: the smallest seat shape containing every populated
+    # contact (span 14 has two seat shapes; either means DIP-14).
     span = 16
-    for s in (8, 14, 16):
-        if all(in_span(c, s) for c in range(1, 17) if populated[c]):
-            span = s
-            break
+    if pop <= seat_set("STD", 8):
+        span = 8
+    elif pop <= seat_set("STD", 14) or pop <= seat_set("T8", 14):
+        span = 14
 
     gnd_node = pick_node(gnd_cnt, pop_count)
     vcc_node = pick_node(vcc_cnt, pop_count)
@@ -126,59 +150,65 @@ def analyze(gnd_mv, vcc_mv):
     hit = None
     provisional = False
     if gnd_node and vcc_node:
-        for name, v, g, s, nc in MAPS:
-            if s == span and v == vcc_node and g == gnd_node:
-                hit = name
-                break
-    if not hit and gnd_node and not vcc_node and populated[16]:
+        cands = [m for m in MAPS
+                 if m[3] == span and m[1] == vcc_node and m[2] == gnd_node
+                 and pop <= seat_set(m[5], m[3])]
+        if len(cands) == 1:
+            hit = cands[0]
+    if not hit and gnd_node and not vcc_node:
         # Plan §7 GND-only fallback (TTL-type parts have no VCC
-        # diode): the (span, GND) signature must name exactly one
-        # map after dropping maps whose NC contacts are populated
-        # (the CD4049/CD4050 map shares (16, 8) with Standard
-        # DIP-16 but has contacts 13/16 NC, which a standard part
-        # populates).
-        populated_contacts = {c for c in range(1, 17) if populated[c]}
-        cands = [name for name, v, g, s, nc in MAPS
-                 if s == span and g == gnd_node
-                 and not (nc & populated_contacts)]
+        # diode): exactly one map must survive the seat fit, the
+        # NC filter, and the per-map "its own VCC contact is
+        # populated" check (the CD4049/CD4050 map shares (16, 8)
+        # with Standard DIP-16 but has contacts 13/16 NC, which a
+        # standard part populates).
+        cands = [m for m in MAPS
+                 if m[3] == span and m[2] == gnd_node
+                 and not (m[4] & pop)
+                 and populated[m[1]]
+                 and pop <= seat_set(m[5], m[3])]
         if len(cands) == 1:
             hit = cands[0]
             provisional = True
 
+    def pin_of(c):
+        return contact_to_pin_m(hit, c) if hit else contact_to_pin(c, span)
+
+    scope = seat_set(hit[5], hit[3]) if hit else SPAN_SETS[span]
     return {
-        "verdict": hit if hit else "NO MATCH",
+        "verdict": hit[0] if hit else "NO MATCH",
         "provisional": provisional,
         "span": span,
         "pop_count": pop_count,
-        "gnd_pin": contact_to_pin(gnd_node, span) if gnd_node else None,
-        "vcc_pin": contact_to_pin(vcc_node, span) if vcc_node else None,
+        "gnd_pin": pin_of(gnd_node) if gnd_node else None,
+        "vcc_pin": pin_of(vcc_node) if vcc_node else None,
         "gnd_cnt": gnd_cnt[gnd_node] if gnd_node else 0,
         "vcc_cnt": vcc_cnt[vcc_node] if vcc_node else 0,
-        "empty_pins": [contact_to_pin(c, span) for c in range(1, 17)
-                       if in_span(c, span) and not populated[c]],
+        "empty_pins": [pin_of(c) for c in range(1, 17)
+                       if c in scope and not populated[c]],
     }
 
 
+T7_SET = seat_set("T7", 14)
+T8_SET = seat_set("T8", 14)
+
 CASES = [
     # (label, populated, vcc contact, gnd contact, expected dict[, cmos])
-    ("74HC73 (DIP-14, VCC pin 4 / GND pin 11)",
-     SPAN_SETS[14], 4, 13,
-     {"verdict": "74x73 / 74x77", "span": 14, "gnd_pin": 11, "vcc_pin": 4}),
+    ("74HC73 rotated (pin 1 at T7, VCC pin 4 / GND pin 11)",
+     T7_SET, 13, 4,
+     {"verdict": "Rotated 73/77/78", "span": 14, "gnd_pin": 11, "vcc_pin": 4}),
     ("Standard DIP-14 part (e.g. 74HC08)",
      SPAN_SETS[14], 16, 7,
      {"verdict": "Standard DIP-14", "span": 14, "gnd_pin": 7, "vcc_pin": 14}),
-    ("DIP-8 part (VCC pin 8 / GND pin 4)",
+    ("CD40107B DIP-8 (pin 1 at B1, VCC pin 8 / GND pin 4)",
      SPAN_SETS[8], 16, 4,
-     {"verdict": "Standard DIP-8", "span": 8, "gnd_pin": 4, "vcc_pin": 8}),
+     {"verdict": "DIP-8 CD40107", "span": 8, "gnd_pin": 4, "vcc_pin": 8}),
     ("74HC21 DIP-14 with NC pins 9 and 11 (contacts 11, 13)",
      SPAN_SETS[14] - {11, 13}, 16, 7,
      {"verdict": "Standard DIP-14", "span": 14, "gnd_pin": 7, "vcc_pin": 14}),
     ("Empty socket",
      set(), 0, 0,
      {"verdict": "No chip detected"}),
-    ("74HC76 (DIP-16, VCC pin 5 / GND pin 13) [bonus]",
-     SPAN_SETS[16], 5, 13,
-     {"verdict": "74x76", "span": 16, "gnd_pin": 13, "vcc_pin": 5}),
     ("CD4049B (DIP-16, VDD pin 1 / VSS pin 8, pins 13+16 NC)",
      SPAN_SETS[16] - {13, 16}, 1, 8,
      {"verdict": "CD4049 / CD4050", "span": 16, "gnd_pin": 8, "vcc_pin": 1}),
@@ -186,19 +216,31 @@ CASES = [
      SPAN_SETS[16], 16, 8,
      {"verdict": "Standard DIP-16", "span": 16, "gnd_pin": 8,
       "provisional": True}, False),
-    ("TTL-type 4049-shaped part (hypothetical: fallback must not fire)",
+    # A TTL-type part with the 4049's exact census shape: the
+    # per-map VCC check (contact 1 populated) lets the fallback
+    # name the 4049 map — under the old global "contact 16
+    # populated" gate this was NO MATCH, but contact 16 is NC on
+    # this map, so its emptiness is expected, not evidence
+    # against. A standard TTL part still cannot land here: it
+    # populates contacts 13/16 and the NC filter drops the map.
+    ("TTL-type 4049-shaped part (fallback names the 4049 map)",
      SPAN_SETS[16] - {13, 16}, 1, 8,
-     {"verdict": "NO MATCH", "provisional": False}, False),
-    ("74HC75 (DIP-16, VCC pin 5 / GND pin 12)",
-     SPAN_SETS[16], 5, 12,
-     {"verdict": "74x75 / 74x96", "span": 16, "gnd_pin": 12, "vcc_pin": 5}),
-    ("TTL-type 74LS75 (GND-only fallback: (16, GND 12) is unique)",
-     SPAN_SETS[16], 5, 12,
-     {"verdict": "74x75 / 74x96", "span": 16, "gnd_pin": 12,
+     {"verdict": "CD4049 / CD4050", "span": 16, "gnd_pin": 8,
       "provisional": True}, False),
-    ("74HC93 (DIP-14, VCC pin 5 / GND pin 10, NC pins 4/6/7/13)",
-     SPAN_SETS[14] - {4, 6, 7, 15}, 5, 12,
-     {"verdict": "74x90 / 92 / 93", "span": 14, "gnd_pin": 10, "vcc_pin": 5}),
+    ("74HC93 rotated (pin 1 at T8, NC pins 4/6/7/13)",
+     T8_SET - {12, 14, 15, 7}, 13, 4,
+     {"verdict": "Rotated 90/92/93", "span": 14, "gnd_pin": 10, "vcc_pin": 5}),
+    ("TTL-type 74LS73 rotated (GND-only fallback on the T7 seat)",
+     T7_SET, 13, 4,
+     {"verdict": "Rotated 73/77/78", "span": 14, "gnd_pin": 11,
+      "provisional": True}, False),
+    ("TTL-type 74LS93 rotated (fallback fires with contact 16 empty)",
+     T8_SET - {12, 14, 15, 7}, 13, 4,
+     {"verdict": "Rotated 90/92/93", "span": 14, "gnd_pin": 10,
+      "provisional": True}, False),
+    ("Shared-pair ambiguity (populated fits BOTH rotated seats)",
+     {2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15}, 13, 4,
+     {"verdict": "NO MATCH", "span": 14}),
 ]
 
 

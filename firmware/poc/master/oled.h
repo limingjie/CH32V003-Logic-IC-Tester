@@ -503,31 +503,35 @@ static void ui_splash(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* Result screen v3 — the whole verdict on ONE screen, never          */
-/* scrolled (the owner's approved prototype):                         */
-/*   name       part name, word-wrapped, at most 2 lines. The few     */
-/*              names that wrap to 3 (fourteen of the 435 family      */
-/*              combinations, audited) get compact two-line OLED      */
-/*              forms in main.c instead; the console keeps the        */
-/*              full names. With no name (fingerprint only),          */
-/*              line 1 is "NO LIBRARY MATCH" and line 2 carries       */
-/*              the family: "FINGERPRINT: <family>".                  */
-/*   function   one detail line: "MODULUS <n> CONFIRMED" for a        */
-/*              counter run that recorded a modulus, else the         */
-/*              entry's label (see ui_func_line).                     */
+/* Result screen v4 — the whole verdict on ONE screen, never          */
+/* scrolled (the owner's fixed layout, adopted 2027-01-01):           */
+/*   name       family + IC code ONLY, one line — never the           */
+/*              parenthesised function suffix the console name        */
+/*              carries. A candidate set spanning two families        */
+/*              combines into one line ("74HC139/CD4556"); only       */
+/*              the hex-inverter union needs two (see                 */
+/*              ui_screen_v4), using the spare 8th row.                */
+/*   function   the entry's function (see ui_screen_v4): the          */
+/*              stored label in digit-x form, uppercased and          */
+/*              abbreviated to fit; a counter's confirmed             */
+/*              modulus is appended ("UP/DOWN COUNTER MOD16").        */
+/*   package    "DIP-16" / "DIP-14" / "DIP-8" — the package alone    */
+/*              (the old MAP line is gone; the seat is visible        */
+/*              in the drawing's pin geometry).                       */
 /*   header     "VCC16 GND8 8IN 6OUT" — colon-free and uniform, so    */
 /*              two-digit counts need no fallback: the worst case     */
 /*              "VCC16 GND8 12IN 11OUT" is exactly 21 chars. With     */
 /*              no map applied the pins show as "--" and the          */
 /*              counts are omitted.                                   */
-/*   map line   "MAP: STANDARD DIP-16" — the applied map's name.      */
 /*   drawing    the IC drawing (pages 5..7, bottom-anchored): the     */
 /*              part in its shell at its real pin count, letters      */
 /*              per DUT pin — V = VCC, G = GND, I = input,            */
-/*              O = output, X = NC. Spare rows above the drawing      */
-/*              stay blank. With no power (letters == NULL)           */
-/*              there is no classification to draw: the header is     */
-/*              followed by the no-power advisory lines instead.      */
+/*              O = output, X = NC. With no name (fingerprint         */
+/*              only) the same skeleton carries "FAMILY: <family>"    */
+/*              then "NO LIBRARY MATCH". With no power                */
+/*              (letters == NULL) there is no classification to       */
+/*              draw: the header is followed by the no-power          */
+/*              advisory lines instead.                               */
 
 static int ui_wrap_name(const char *name, int first_row, int max_lines)
 {
@@ -563,18 +567,76 @@ static int ui_wrap_name(const char *name, int first_row, int max_lines)
 }
 
 /* ------------------------------------------------------------------ */
-/* The function/detail line (OLED only — the console prints the       */
-/* full label in its Candidate/Identified lines and never needs       */
-/* this). Two sources:                                                */
-/*   - a run that recorded a modulus (the COUNT step sets it when     */
-/*     the wrap is observed): "MODULUS <n> CONFIRMED";                */
-/*   - otherwise the entry's label, uppercased. A label longer than   */
-/*     the 21-char line is shortened by this abbreviation pass,       */
-/*     applied in order, stopping as soon as the line fits:           */
-/*       BUFFER -> BUF, COUNTER -> CTR, DECODER -> DEC,               */
-/*       EXPANDABLE -> EXP, then ", " -> ",", then HIGH -> HI.        */
-/*     The pass runs ONLY in this OLED compose path; the console      */
-/*     always sees the full labels.                                   */
+/* The v4 name and function lines (OLED only — the console prints     */
+/* the full composed name and never needs these). ui_screen_v4()      */
+/* builds both from the identified entry's kind/base/label, the       */
+/* family verdict and a confirmed counter modulus:                    */
+/*                                                                    */
+/*   name: family + IC code only. Single-family forms mirror the      */
+/*   console prefix ("74HC-CLASS 175", "74LS174", "CD4017B"); a       */
+/*   candidate set spanning two families (a 74HC part with a CD       */
+/*   fold-in twin) combines on one line under a CMOS verdict as       */
+/*   "74HC<code>/CD<code>" — only the hex-inverter union, with        */
+/*   five candidates, takes two lines ("74HC04/14" /                  */
+/*   "CD40106/4069/4584"). An LS verdict collapses to the single       */
+/*   LS row (the CD candidate is CMOS-only), and an                   */
+/*   indeterminate verdict shows the bare candidate numbers.          */
+/*                                                                    */
+/*   function: the stored label uppercased (labels already carry      */
+/*   the digit-x count forms), with a trailing " /<digits>" fold      */
+/*   suffix stripped — the fold lives in the name lines now — and     */
+/*   an abbreviation pass, applied in order, stopping as soon as      */
+/*   the line fits 21 chars:                                          */
+/*     BUFFER -> BUF, COUNTER -> CTR, DECODER -> DEC,                 */
+/*     EXPANDABLE -> EXP, ", " -> ",", HIGH -> HI,                    */
+/*     OPEN-DRAIN -> OD, ADDRESSABLE -> ADDR.                         */
+/*   The twin/union forms are fixed strings ("NAND SCHMITT ?",        */
+/*   "6X INVERTER SCHMITT?", "6X INVERTER FAMILY ?"); a counter's     */
+/*   function is "UP/DOWN COUNTER" plus " MOD<n>" when the run        */
+/*   confirmed a modulus (exactly 21 chars at MOD10/MOD16).           */
+/*   The pass runs ONLY in this OLED compose path; the console        */
+/*   always sees the full labels.                                     */
+/*                                                                    */
+/* kind is main.c's EK_* value and fam its FAM_* value (LS 1,         */
+/* CMOS 2; anything else reads as indeterminate here).                */
+
+#define UIK_COUNTER   0 /* main.c EK_COUNTER   */
+#define UIK_NAND_TWIN 1 /* main.c EK_NAND_TWIN */
+#define UIK_INV       6 /* main.c EK_INV       */
+#define UIK_PART      9 /* main.c EK_PART      */
+#define UIK_CD       10 /* main.c EK_CD        */
+#define UIF_LS        1 /* main.c FAM_LS       */
+#define UIF_CMOS      2 /* main.c FAM_CMOS     */
+
+/* Candidate sets spanning two families, as "base=fold" pairs
+ * in one packed blob (the 74HC number is the base itself). All
+ * fourteen pairs combine into one name line under a CMOS
+ * verdict; the last seven (160-163, 174, 175, 4075) are the
+ * silent coverage folds whose CD twin joins the screen here
+ * for the first time. The blob is walked at run time: a
+ * constant-bound array loop here was unrolled per entry by
+ * the compiler (~45 B of code per fold), a data-driven walk
+ * stays one loop however many pairs are added. */
+static const char UI_FOLD_MAP[] =
+	"85=4063\0" "139=4556\0" "160=40160\0" "161=40161\0"
+	"162=40162\0" "163=40163\0" "173=4076\0" "174=40174\0"
+	"175=40175\0" "182=40182\0" "257=40257\0" "4049=4049\0"
+	"4050=4050\0" "4075=4075\0";
+
+static const char *ui_fold_of(const char *base)
+{
+	size_t bl = strlen(base);
+	for (const char *p = UI_FOLD_MAP; *p;) {
+		size_t il = strlen(p);
+		/* an item is "base=fold": the base matches when
+		 * it fills the item exactly up to the '=' */
+		if (il > bl && p[bl] == '=' &&
+		    memcmp(p, base, bl) == 0)
+			return p + bl + 1;
+		p += il + 1;
+	}
+	return NULL;
+}
 
 static void ui_replace_all(char *s, const char *from, const char *to)
 {
@@ -587,13 +649,8 @@ static void ui_replace_all(char *s, const char *from, const char *to)
 	}
 }
 
-static void ui_func_line(const char *label, int modulus,
-                         char *out, unsigned n)
+static void ui_label_line(const char *label, char *out, unsigned n)
 {
-	if (modulus) {
-		snprintf(out, n, "MODULUS %d CONFIRMED", modulus);
-		return;
-	}
 	unsigned i = 0;
 	for (; i + 1 < n && label[i]; i++) {
 		char ch = label[i];
@@ -601,10 +658,21 @@ static void ui_func_line(const char *label, int modulus,
 		                                  : ch;
 	}
 	out[i] = 0;
+	/* Strip a trailing " /<digits>" fold suffix (the 139's
+	 * "/4556" and its kin): the fold is named in the v4
+	 * name lines, so the function line need not repeat it. */
+	for (char *p = out; *p; p++) {
+		if (p[0] == ' ' && p[1] == '/') {
+			const char *q = p + 2;
+			while (*q >= '0' && *q <= '9') q++;
+			if (*q == 0 && q > p + 2) { *p = 0; break; }
+		}
+	}
 	static const char *const rules[][2] = {
 		{ "BUFFER", "BUF" }, { "COUNTER", "CTR" },
 		{ "DECODER", "DEC" }, { "EXPANDABLE", "EXP" },
 		{ ", ", "," }, { "HIGH", "HI" },
+		{ "OPEN-DRAIN", "OD" }, { "ADDRESSABLE", "ADDR" },
 	};
 	for (unsigned r = 0; r < sizeof(rules) / sizeof(rules[0]); r++) {
 		if (strlen(out) <= UI_COLS) break;
@@ -612,25 +680,96 @@ static void ui_func_line(const char *label, int modulus,
 	}
 }
 
+static void ui_screen_v4(int kind, const char *base, const char *label,
+                         int fam, int modulus,
+                         char *name, unsigned nname,
+                         char *func, unsigned nfunc)
+{
+	if (kind == UIK_INV) {
+		if (fam == UIF_CMOS)
+			snprintf(name, nname,
+			         "74HC04/14\nCD40106/4069/4584");
+		else if (fam == UIF_LS)
+			snprintf(name, nname, "74LS04/14");
+		else
+			snprintf(name, nname, "04/14/40106/4069/4584");
+		snprintf(func, nfunc, "%s",
+		         (fam == UIF_LS || fam == UIF_CMOS)
+		         ? "6X INVERTER SCHMITT?"
+		         : "6X INVERTER FAMILY ?");
+		return;
+	}
+	if (kind == UIK_NAND_TWIN) {
+		if (fam == UIF_CMOS)
+			snprintf(name, nname, "74HC-CLASS 00/132");
+		else if (fam == UIF_LS)
+			snprintf(name, nname, "74LS 00/132");
+		else
+			snprintf(name, nname, "00/132");
+		snprintf(func, nfunc, "NAND SCHMITT ?");
+		return;
+	}
+	const char *fold = NULL;
+	if (kind == UIK_PART)
+		fold = ui_fold_of(base);
+	if (fam == UIF_CMOS) {
+		if (fold)
+			snprintf(name, nname, "74HC%s/CD%s", base, fold);
+		else if (kind == UIK_CD)
+			snprintf(name, nname, "CD%sB", base);
+		else
+			snprintf(name, nname, "74HC-CLASS %s", base);
+	} else if (fam == UIF_LS) {
+		snprintf(name, nname, "74LS%s", base);
+	} else {
+		if (fold && strcmp(fold, base) != 0)
+			snprintf(name, nname, "%s/%s", base, fold);
+		else if (kind == UIK_COUNTER)
+			snprintf(name, nname, "74-SERIES %s", base);
+		else
+			snprintf(name, nname, "%s", base);
+	}
+	if (kind == UIK_COUNTER) {
+		/* All four counter entries (190-193) are up/down
+		 * counters; the label is a placeholder, so the
+		 * function text is fixed and the confirmed
+		 * modulus rides on the same line. */
+		if (modulus)
+			snprintf(func, nfunc, "UP/DOWN COUNTER MOD%d",
+			         modulus);
+		else
+			snprintf(func, nfunc, "UP/DOWN COUNTER");
+	} else {
+		ui_label_line(label, func, nfunc);
+	}
+}
+
 static void ui_result(const char *name, const char *func_line,
                       const char *fam_line, int vcc_pin, int gnd_pin,
-                      const char *map_name, int span,
+                      const char *pkg, int span,
                       const char *letters, int n_in, int n_out)
 {
 	ui_clear();
 	int row;
 	if (name) {
+		/* v4: name rows, function row, package row, then
+		 * the pins header and the drawing. */
 		row = ui_wrap_name(name, 0, 2);
 		if (func_line) ui_set_line(row++, func_line);
+		if (pkg) ui_set_line(row++, pkg);
+	} else if (fam_line) {
+		/* Fingerprint screen, same skeleton: family,
+		 * no-match, package (when a map applied), header,
+		 * drawing. */
+		char line[UI_COLS + 1];
+		snprintf(line, sizeof(line), "FAMILY: %s", fam_line);
+		ui_set_line(0, line);
+		ui_set_line(1, "NO LIBRARY MATCH");
+		row = 2;
+		if (pkg) ui_set_line(row++, pkg);
 	} else {
 		ui_set_line(0, "NO LIBRARY MATCH");
-		if (fam_line) {
-			char line[UI_COLS + 1];
-			snprintf(line, sizeof(line), "FINGERPRINT: %s", fam_line);
-			ui_set_line(1, line);
-		} else {
-			ui_set_line(1, "STAGE 0: UNKNOWN MAP");
-		}
+		ui_set_line(1, "STAGE 0: UNKNOWN MAP");
 		row = 2;
 	}
 	{
@@ -643,30 +782,18 @@ static void ui_result(const char *name, const char *func_line,
 		ui_set_line(row++, hdr);
 	}
 	if (letters) {
-		if (map_name) {
-			char line[UI_COLS + 1];
-			int m = snprintf(line, sizeof(line), "MAP: ");
-			for (int i = 0; map_name[i] && m < UI_COLS; i++) {
-				char ch = map_name[i];
-				line[m++] = (ch >= 'a' && ch <= 'z')
-				            ? (char)(ch - 'a' + 'A') : ch;
-			}
-			line[m] = 0;
-			ui_set_line(row++, line);
-		}
-		/* The drawing's per-pin letters, in DUT pin order.
-		 * The letters array is per socket contact; DUT pin
-		 * p sits at contact p on the low side and at
-		 * contact p + (16 - span) on the high side — so
-		 * the top band (pins span..half+1) reads contacts
-		 * 16 downwards and the bottom band (pins 1..half)
-		 * reads contacts 1 upwards. Only the part's own
-		 * pins are drawn: for a DIP-14 the empty socket
-		 * positions do not appear at all. */
+		/* The drawing's per-pin letters, in DUT pin order:
+		 * the letters array is indexed by DUT pin (main.c's
+		 * ui_letters converts through the applied map's
+		 * seat), so the bottom band is pins 1..half and the
+		 * top band pins span..half+1, whatever seat the
+		 * part sits in. Only the part's own pins are drawn:
+		 * for a DIP-14 the empty socket positions do not
+		 * appear at all. */
 		int half = span / 2;
 		ui_draw_half = half;
 		for (int i = 0; i < half; i++) {
-			ui_draw_top[i] = letters[16 - i];
+			ui_draw_top[i] = letters[span - i];
 			ui_draw_bot[i] = letters[1 + i];
 		}
 		ui_draw_on = 1;

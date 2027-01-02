@@ -1,5 +1,5 @@
 /*
- * mock_result.c — host mock-ups of the OLED result screen.
+ * mock_result.c — host mock-ups of the OLED result screen (v4).
  *
  * Compiles master/oled.h with UI_HOST_TEST: the I2C driver is
  * compiled out and "drawing" prints the screen to stdout, so
@@ -8,9 +8,16 @@
  * drawing (pixel work on the device) prints as the prototype's
  * three ASCII rows — letters, the shell with its
  * pin numbers, letters. The letter arrays below are the
- * Stage-3 classifications from real bench runs, in
- * socket-contact order (index 1..16), exactly as main.c's
- * ui_letters() builds them.
+ * Stage-3 classifications from real bench runs (or, for the
+ * 175/139, the entries' declared pin patterns), in DUT pin
+ * order (index 1..16), exactly as main.c's ui_letters() builds
+ * them (the 74HC73 case is a layout exercise for the rotated
+ * seat, composed from the entry's pin pattern).
+ *
+ * Identified screens are composed by the REAL ui_screen_v4()
+ * from (kind, base, label, family, modulus) — kind is main.c's
+ * EK_* value, family its FAM_* value (1 = LS, 2 = CMOS,
+ * 0 = indeterminate) — exactly as main.c composes them.
  *
  * Build & run:
  *   cc -o /tmp/mock_result mock_result.c && /tmp/mock_result
@@ -23,93 +30,144 @@
 #include "../master/oled.h"
 #undef printf
 
-/* bottom: contacts 1..8 left-to-right; top: contacts 16..9
+/* bottom: DUT pins 1..8 left-to-right; top: DUT pins span..9
  * left-to-right (the order the screen's top row reads). */
-static void mk_letters(char letters[17], const char *bottom8,
-                       const char *top8)
+static void mk_letters(char letters[17], int span,
+                       const char *bottom8, const char *top)
 {
 	letters[0] = 0;
-	for (int i = 0; i < 8; i++) letters[1 + i] = bottom8[i];
-	for (int i = 0; i < 8; i++) letters[16 - i] = top8[i];
+	for (int pin = 1; pin <= 8; pin++) letters[pin] = bottom8[pin - 1];
+	for (int i = 0; span - i > 8; i++) letters[span - i] = top[i];
 }
 
-static void show(const char *title, const char *name,
-                 const char *label, int modulus,
-                 const char *fam_line, int vcc_pin, int gnd_pin,
-                 const char *map_name, int span,
+static void show(const char *title, int kind, const char *base,
+                 const char *label, int modulus, int fam,
+                 int vcc_pin, int gnd_pin, const char *pkg, int span,
                  const char *letters, int n_in, int n_out)
 {
-	/* The function line goes through the real ui_func_line()
-	 * (modulus form / label abbreviation pass), exactly as
-	 * main.c composes it on an identification. */
-	char func[64];
-	const char *func_line = NULL;
-	if (name && label) {
-		ui_func_line(label, modulus, func, sizeof(func));
-		func_line = func;
-	}
+	char name[128], func[64];
+	ui_screen_v4(kind, base, label, fam, modulus,
+	             name, sizeof(name), func, sizeof(func));
 	printf("== %s ==\n", title);
-	ui_result(name, func_line, fam_line, vcc_pin, gnd_pin,
-	          map_name, span, letters, n_in, n_out);
+	ui_result(name, func, NULL, vcc_pin, gnd_pin,
+	          pkg, span, letters, n_in, n_out);
 	putchar('\n');
 }
+
+static void show_fingerprint(const char *title, const char *fam_line,
+                             int vcc_pin, int gnd_pin,
+                             const char *pkg, int span,
+                             const char *letters, int n_in, int n_out)
+{
+	printf("== %s ==\n", title);
+	ui_result(NULL, NULL, fam_line, vcc_pin, gnd_pin,
+	          pkg, span, letters, n_in, n_out);
+	putchar('\n');
+}
+
+/* main.c EK_* values */
+#define K_COUNTER   0
+#define K_NAND_TWIN 1
+#define K_INV       6
+#define K_PART      9
+/* main.c FAM_* values */
+#define F_LS   1
+#define F_CMOS 2
 
 int main(void)
 {
 	char l[17];
 
+	/* 74HC175 identified (CMOS verdict): in {1,4,5,9,12,13},
+	 * out {2,3,6,7,10,11,14,15} (Q and Q-bar). */
+	mk_letters(l, 16, "IOOIIOOG", "VOOIIOOI");
+	show("74HC175 (DIP-16)", K_PART, "175", "4X D flip-flop", 0,
+	     F_CMOS, 16, 8, "DIP-16", 16, l, 6, 8);
+
 	/* The founding fake: a CMOS 193 under a 74LS191 marking.
 	 * in {1,4,5,9,10,11,14,15}, out {2,3,6,7,12,13}. */
-	mk_letters(l, "IOOIIOOG", "VIIOOIII");
-	show("founding fake 193 (DIP-16)",
-	     "74HC-class 193 (CMOS; HC not confirmed)",
-	     "counter 193", 16, NULL, 16, 8,
-	     "Standard DIP-16", 16, l, 8, 6);
+	mk_letters(l, 16, "IOOIIOOG", "VIIOOIII");
+	show("founding fake 193 (DIP-16)", K_COUNTER, "193",
+	     "counter 193", 16, F_CMOS, 16, 8, "DIP-16", 16, l, 8, 6);
 
 	/* The relabelled 74LS174, now named: in {1,3,4,6,9,11,13,14},
 	 * out {2,5,7,10,12,15}. */
-	mk_letters(l, "IOIIOIOG", "VOIIOIOI");
-	show("74LS174 (DIP-16)", "74LS174", "hex D flip-flop", 0,
-	     NULL, 16, 8, "Standard DIP-16", 16, l, 8, 6);
+	mk_letters(l, 16, "IOIIOIOG", "VOIIOIOI");
+	show("74LS174 (DIP-16)", K_PART, "174", "6X D flip-flop", 0,
+	     F_LS, 16, 8, "DIP-16", 16, l, 8, 6);
+
+	/* The same 174 under a CMOS verdict: the CD40174B fold-in
+	 * joins the name on one combined line. Same letters. */
+	show("74HC174/CD40174, CMOS (DIP-16)", K_PART, "174",
+	     "6X D flip-flop", 0, F_CMOS, 16, 8, "DIP-16", 16, l, 8, 6);
 
 	/* 74HC32, DIP-14 in the 16-socket: in {1,2,4,5,9,10,12,13},
 	 * out {3,6,8,11}, GND pin 7, VCC pin 14. */
-	mk_letters(l, "IIOIIOG-", "VIIOIIO-");
-	show("74HC32 (DIP-14)", "74HC-class 32 (OR)", "OR", 0,
-	     NULL, 14, 7, "Standard DIP-14", 14, l, 8, 4);
+	mk_letters(l, 14, "IIOIIOGO", "VIIOII");
+	show("74HC32 (DIP-14)", K_PART, "32", "OR", 0,
+	     F_CMOS, 14, 7, "DIP-14", 14, l, 8, 4);
 
-	/* CD4046: fingerprinted, no library entry — NO MATCH, so
-	 * the family rides on the fingerprint line instead.
-	 * in {3,5,9,10,11,13,14,15}, out {1,2,4,6,7,12}. */
-	mk_letters(l, "OOIOIOOG", "VIIIOIII");
-	show("CD4046 fingerprint (DIP-16)", NULL, NULL, 0, "CMOS",
-	     16, 8, "Standard DIP-16", 16, l, 8, 6);
+	/* The 00/132 NAND twin, CMOS and LS verdicts. Same pin
+	 * pattern as the 74HC32 above. */
+	show("NAND twin 00/132, CMOS (DIP-14)", K_NAND_TWIN, "00",
+	     "NAND (00/132)", 0, F_CMOS, 14, 7, "DIP-14", 14, l, 8, 4);
+	show("NAND twin 00/132, LS (DIP-14)", K_NAND_TWIN, "00",
+	     "NAND (00/132)", 0, F_LS, 14, 7, "DIP-14", 14, l, 8, 4);
+
+	/* The hex-inverter union, CMOS verdict (two compact
+	 * family rows) and LS verdict (one row): in {1,3,5,9,11,13},
+	 * out {2,4,6,8,10,12} on the DIP-14 seat. */
+	mk_letters(l, 14, "IOIOIOGO", "VIOIOI");
+	show("hex inverter union, CMOS (DIP-14)", K_INV, "04",
+	     "6X inverter", 0, F_CMOS, 14, 7, "DIP-14", 14, l, 6, 6);
+	show("hex inverter union, LS (DIP-14)", K_INV, "04",
+	     "6X inverter", 0, F_LS, 14, 7, "DIP-14", 14, l, 6, 6);
+
+	/* 74HC139 / CD4556B: a two-family pair under a CMOS
+	 * verdict — one combined name line. in {1,2,3,13,14,15},
+	 * out {4,5,6,7,9,10,11,12}. */
+	mk_letters(l, 16, "IIIOOOOG", "VIIIOOOO");
+	show("139 / CD4556B, CMOS (DIP-16)", K_PART, "139",
+	     "2X 2-to-4 decoder /4556", 0, F_CMOS, 16, 8,
+	     "DIP-16", 16, l, 6, 8);
+
+	/* 74HC73 on the rotated seat (pin 1 at T7): the drawing
+	 * stays in DUT pin order; the package row replaces the
+	 * old MAP line. in {1,2,3,5,6,7,10,14}, out {8,9,12,13},
+	 * VCC pin 4, GND pin 11. */
+	mk_letters(l, 14, "IIIVIIIO", "IOOGIO");
+	show("74HC73 (DIP-14, rotated seat)", K_PART, "73",
+	     "2X JK flip-flop", 0, F_CMOS, 4, 11, "DIP-14", 14, l, 8, 4);
 
 	/* 74HC165: the two-digit input count — the header's
 	 * worst case. in {1,2,3,4,5,6,10,11,12,13,14,15},
 	 * out {7,9}. */
-	mk_letters(l, "IIIIIIOG", "VIIIIIIO");
-	show("74HC165 (DIP-16)", "74HC-class 165 (PISO shift register)",
-	     "PISO shift register", 0, NULL, 16, 8,
-	     "Standard DIP-16", 16, l, 12, 2);
+	mk_letters(l, 16, "IIIIIIOG", "VIIIIIIO");
+	show("74HC165 (DIP-16)", K_PART, "165", "PISO shift register", 0,
+	     F_CMOS, 16, 8, "DIP-16", 16, l, 12, 2);
 
-	/* Hex inverter with the OLED two-line short name. */
-	mk_letters(l, "IOIOIOG-", "VIOIOIO-");
-	show("hex inverter, CMOS (DIP-14)",
-	     "HEX INVERTER\n04/14/40106/4069/4584", "hex inverter", 0,
-	     NULL, 14, 7, "Standard DIP-14", 14, l, 6, 6);
+	/* An unknown CMOS part: fingerprinted, no library entry
+	 * and no possible match — the family leads the fingerprint
+	 * skeleton. in {3,5,9,10,11,13,14,15}, out {1,2,4,6,7,12}. */
+	mk_letters(l, 16, "OOIOIOOG", "VIIIOIII");
+	show_fingerprint("unknown part fingerprint (DIP-16)", "CMOS",
+	                 16, 8, "DIP-16", 16, l, 8, 6);
 
-	/* Quad NAND with the twin's OLED two-line short name
-	 * (the full name wraps to 3 lines). Same pin pattern
-	 * as the 74HC32 above. */
-	mk_letters(l, "IIOIIOG-", "VIIOIIO-");
-	show("quad NAND twin, CMOS (DIP-14)",
-	     "74HC-CLASS 00 / 132\nNAND (SCHMITT N/A)", "NAND (00/132)", 0,
-	     NULL, 14, 7, "Standard DIP-14", 14, l, 8, 4);
+	/* CD4046B possible match: the stable signature (outputs
+	 * {1,2,4,13}, inputs {3,5,9,10,14}; the semi-driven R/C
+	 * pins 6/7/12 read as outputs here, 11 and the Zener pin
+	 * 15 as inputs — all don't-care) earns the possible
+	 * screen instead of the plain fingerprint. */
+	mk_letters(l, 16, "OOIOIOOG", "VIIOOIII");
+	printf("== possible CD4046B (DIP-16) ==\n");
+	ui_result("POSSIBLE CD4046B", "PLL -FINGERPRINT ONLY", NULL,
+	          16, 8, "DIP-16", 16, l, 7, 7);
+	putchar('\n');
 
 	/* No power: unknown map, nothing classified, no family. */
-	show("NO MATCH, no power", NULL, NULL, 0, NULL, -1, -1,
-	     NULL, 0, NULL, 0, 0);
+	printf("== NO MATCH, no power ==\n");
+	ui_result(NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
+	putchar('\n');
 
 	return 0;
 }

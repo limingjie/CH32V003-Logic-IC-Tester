@@ -4,12 +4,13 @@
  * The identification funnel (FIRMWARE-PLAN §7): Stage 0 + Stage 1
  * unpowered (pairwise diode scan over all 16 socket contacts, then
  * a power-map match against the built-in table), and — since the
- * powered POC extension — Stages 2 + 3 on the three fitted MOSFET
- * channels (VCC contact 16 on the slave, GND contacts 7/8 here):
- * the §7 fight-probe classification, then the §7
- * family-signature release test on the pins classified INPUT (so
- * outputs cannot vote on the family), powered only after a match
- * the fitted gates can serve. Stage 4 (functional identification against a
+ * powered POC extension — Stages 2 + 3 powered through the six
+ * MOSFET channels of the 6-gate design (VCC contacts T1/T4 on the
+ * slave, B1 here; GND contacts B8/B7/B4 here): the §7 fight-probe
+ * classification, then the §7 family-signature release test on
+ * the pins classified INPUT (so outputs cannot vote on the
+ * family), powered only after a match the fitted gates can
+ * serve. Stage 4 (functional identification against a
  * small data-driven library: the 74191/192/193 counter cluster
  * and the common DIP-14 gates) runs last, in the same powered
  * session. See the powered-stages section below for the safety
@@ -46,10 +47,10 @@
                  * OLED screens; see oled.h. The DEBUG build
                  * (make DEBUG=1) compiles all of this out and
                  * keeps the SWIO console instead. */
-static char ui_name[128]; /* Stage 4's composed name, for the
+static char ui_name[128]; /* Stage 4's v4 name rows, for the
                            * result screen; empty = fingerprint only */
-static char ui_func[64];  /* Stage 4's function/detail line for
-                           * the result screen (see ui_func_line) */
+static char ui_func[64];  /* Stage 4's v4 function row for the
+                           * result screen (see ui_screen_v4) */
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -271,29 +272,43 @@ static int contact_to_pin(int contact, int span)
 	return contact <= 4 ? contact : contact - 8;
 }
 
-typedef struct { const char *name; uint8_t vcc, gnd, span; uint16_t nc; } powermap_t;
+/* Seat geometry: how the part sits in the 16-contact socket.
+ * SEAT_STD is the natural seat, pin 1 at B1 (contact 1). The two
+ * rotated seats turn a DIP-14 part 180 degrees: SEAT_ROT_T7 has
+ * pin 1 at contact 10 (T7), SEAT_ROT_T8 pin 1 at contact 9 (T8).
+ * Rotation is what lets the irregular DIP-14 parts share one
+ * power pair (VCC T4 / GND B4) in the 6-gate design. */
+enum { SEAT_STD = 0, SEAT_ROT_T7, SEAT_ROT_T8 };
 
-/* Socket contacts, pin-1-aligned (plan Appendix B). The nc field
- * is a contact bitmask (bit = contact - 1) of contacts that are
- * NC on every part with this map; Stage 1's GND-only fallback
- * uses it to stay unique (see analyze_and_report). */
+typedef struct { const char *name; uint8_t vcc, gnd, span; uint16_t nc; uint8_t seat; } powermap_t;
+
+/* The power maps (6-gate design, owner-adopted 2027-01-01).
+ * vcc/gnd are SOCKET CONTACTS. The nc field is a contact bitmask
+ * (bit = contact - 1) of contacts that are NC on every part with
+ * this map; Stage 1's GND-only fallback uses it to stay unique
+ * (see analyze_and_report). Map indices are baked into the
+ * Stage-4 library (tools/library_def.py), so the order is part
+ * of the format: 0 STD-16, 1 STD-14, 2 DIP-8, 3 rotated 73,
+ * 4 rotated 90, 5 CD4049/4050. */
 static const powermap_t MAPS[] = {
-	{ "Standard DIP-16",                 16,  8, 16, 0 },
-	{ "Standard DIP-14",                 16,  7, 14, 0 },
-	{ "Standard DIP-8",   16,  4,  8, 0 },
-	{ "74x73 / 74x77",                    4, 13, 14, 0 },
-	{ "74x90 / 92 / 93",                  5, 12, 14, 0 }, /* GND = pin 10 -> contact 12 */
-	{ "74x76",                            5, 13, 16, 0 },
+	{ "Standard DIP-16",  16, 8, 16, 0,      SEAT_STD },
+	{ "Standard DIP-14",  16, 7, 14, 0,      SEAT_STD },
+	{ "DIP-8 CD40107",    16, 4,  8, 0,      SEAT_STD },
+	/* 74HC73 / 74LS73, 74HC77 / 74LS77, 74HC78: VCC pin 4,
+	 * GND pin 11 (TI SN74HC73, Hitachi HD74HC77 datasheets).
+	 * Rotated (pin 1 at T7): pin 4 lands on contact 13 (T4),
+	 * pin 11 on contact 4 (B4). */
+	{ "Rotated 73/77/78", 13, 4, 14, 0,      SEAT_ROT_T7 },
+	/* 74HC90 / 92 / 93: VCC pin 5, GND pin 10. Rotated the
+	 * other way (pin 1 at T8): pin 5 lands on contact 13 (T4),
+	 * pin 10 on contact 4 (B4) — the same pair as the 73 seat. */
+	{ "Rotated 90/92/93", 13, 4, 14, 0,      SEAT_ROT_T8 },
 	/* CD4049B / CD4050B and 74HC4049 / 74HC4050: VDD on pin 1,
 	 * VSS on pin 8 (TI SCHS046K / SCHS101D, Nexperia 74HC4049 /
 	 * 74HC4050 datasheets), pins 13 and 16 NC. Without the nc
 	 * mask, this map's (span 16, GND 8) signature would collide
 	 * with Standard DIP-16 in the GND-only fallback below. */
-	{ "CD4049 / CD4050",                  1,  8, 16, 0x9000 }, /* contacts 13, 16 */
-	/* 74HC75 / 74HC96: VCC on pin 5, GND on pin 12 (Nexperia
-	 * 74HC75 pin description; TI SN74LS96 datasheet). The last
-	 * free slot in the library index's 3-bit map field. */
-	{ "74x75 / 74x96",                    5, 12, 16, 0 },
+	{ "CD4049 / CD4050",   1, 8, 16, 0x9000, SEAT_STD }, /* contacts 13, 16 */
 };
 #define NMAPS (sizeof(MAPS) / sizeof(MAPS[0]))
 
@@ -304,20 +319,63 @@ static int pin_to_contact(int pin, int span)
 	return pin <= 4 ? pin : pin + 8; /* span 8 */
 }
 
+/* Occupied-contact bitmask (bit = contact - 1) of a seat: the
+ * contacts a part in this seat can populate. */
+static uint16_t seat_mask(int seat, int span)
+{
+	if (span == 16) return 0xFFFF;
+	if (span == 8)  return 0xF00F; /* contacts 1-4, 13-16 */
+	/* span 14: the standard seat and the T7-rotated seat occupy
+	 * the same contacts (1-7, 10-16); the T8-rotated seat is
+	 * shifted one contact toward the top (2-15). */
+	return seat == SEAT_ROT_T8 ? 0x7FFE : 0xFE7F;
+}
+
+/* Seat-aware geometry: the powered stages and Stage 4 convert
+ * through these, so a part on a rotated seat is driven, read and
+ * reported in its own pin numbers. */
+static int pin_to_contact_m(const powermap_t *m, int pin)
+{
+	if (pin < 1 || pin > m->span) return -1;
+	switch (m->seat) {
+	case SEAT_ROT_T7: return pin <= 7 ? pin + 9 : pin - 7;
+	case SEAT_ROT_T8: return pin <= 7 ? pin + 8 : pin - 6;
+	default:          return pin_to_contact(pin, m->span);
+	}
+}
+
+static int contact_to_pin_m(const powermap_t *m, int contact)
+{
+	if (contact < 1 || contact > 16) return -1;
+	if (!((seat_mask(m->seat, m->span) >> (contact - 1)) & 1)) return -1;
+	switch (m->seat) {
+	case SEAT_ROT_T7: return contact <= 7 ? contact + 7 : contact - 9;
+	case SEAT_ROT_T8: return contact <= 8 ? contact + 6 : contact - 8;
+	default:          return contact_to_pin(contact, m->span);
+	}
+}
+
 /* ------------------------------------------------------------------ */
 /* Powered stages (Stage 2 + Stage 3) — POC extension.                 */
 /*                                                                     */
-/* Exactly three of the design's nine MOSFETs are fitted in this       */
-/* build (pinmap-v4.csv):                                              */
-/*   Q9  VCC -> contact 16, CJ2301, gate = SLAVE PC0 (active LOW,      */
-/*       100k pull-up = OFF at reset) — driven via CMD_SET_GATES.      */
-/*   Q6  GND -> contact 8,  CJ2302, gate = MASTER PD0 (active HIGH,    */
-/*       100k pull-down = OFF at reset).                               */
-/*   Q5  GND -> contact 7,  CJ2302, gate = MASTER PC3 (active HIGH,    */
-/*       100k pull-down = OFF at reset).                               */
-/* PD0 / PC3 are not DUT channels on the master and PC0 is not a       */
-/* DUT channel on the slave (pinmap_poc.h), so gate pins never         */
-/* collide with the channel tables. F1 (PTC) is in the 5 V feed.       */
+/* All six of the design's MOSFETs are fitted in this build          */
+/* (pinmap-v4.csv, 6-gate design):                                     */
+/*   Q9  VCC -> contact 16 (T1), CJ2301, gate = SLAVE PC0 (active      */
+/*       LOW, 100k pull-up = OFF at reset) — via CMD_SET_GATES.        */
+/*   Q2  VCC -> contact 13 (T4), CJ2301, gate = SLAVE PD0 (active      */
+/*       LOW, pull-up = OFF) — via CMD_SET_GATES.                      */
+/*   Q1  VCC -> contact 1 (B1),  CJ2301, gate = MASTER PC0 (active     */
+/*       LOW, pull-up = OFF).                                          */
+/*   Q6  GND -> contact 8 (B8),  CJ2302, gate = MASTER PD0 (active     */
+/*       HIGH, 100k pull-down = OFF at reset).                        */
+/*   Q5  GND -> contact 7 (B7),  CJ2302, gate = MASTER PC3 (active     */
+/*       HIGH, pull-down = OFF).                                       */
+/*   Q3  GND -> contact 4 (B4),  CJ2302, gate = MASTER PC5 (active     */
+/*       HIGH, pull-down = OFF).                                       */
+/* None of the gate pins is a DUT channel on its chip                */
+/* (pinmap_poc.h), so gate pins never collide with the channel         */
+/* tables. F1 (PTC) is in the 5 V feed. Every contact is               */
+/* single-role, so no gate combination can short the rail.             */
 /*                                                                     */
 /* Safety shape (plan §6): power_on() below is the ONLY function       */
 /* that can turn any gate ON, and run_powered_stages() calls it        */
@@ -326,27 +384,33 @@ static int pin_to_contact(int pin, int span)
 /* first, VCC off first — in every path including faults; the          */
 /* single documented exception is the fault path, where the            */
 /* master's GND stays on for up to 1 s while the slave's 500 ms        */
-/* protocol watchdog guarantees its VCC gate drops. Powered            */
+/* protocol watchdog guarantees its VCC gates drop. Powered           */
 /* time is hard-bounded at 30 s from power_on (Stage 4 included).      */
 
-#define GATE_GND8_PIN PD0 /* Q6 gate (master, active HIGH) */
-#define GATE_GND7_PIN PC3 /* Q5 gate (master, active HIGH) */
+#define GATE_VCC1_PIN PC0 /* Q1 gate (master, P-ch, active LOW) */
+#define GATE_GND8_PIN PD0 /* Q6 gate (master, N-ch, active HIGH) */
+#define GATE_GND7_PIN PC3 /* Q5 gate (master, N-ch, active HIGH) */
+#define GATE_GND4_PIN PC5 /* Q3 gate (master, N-ch, active HIGH) */
 
 /* Bring-up (plan §6): port clocks are already on (funGpioInitAll
- * ran first); preload both latches LOW (OFF for these N-channel
- * gates) BEFORE setting the pins to output mode. Called once
- * from main(), before the first scan and before any bus use of
- * the gates. */
+ * ran first); preload every latch OFF — HIGH for the P-channel
+ * VCC gate, LOW for the N-channel GND gates — BEFORE setting the
+ * pins to output mode. Called once from main(), before the first
+ * scan and before any bus use of the gates. */
 static void gates_master_init(void)
 {
-	funDigitalWrite(GATE_GND8_PIN, FUN_LOW);
-	funDigitalWrite(GATE_GND7_PIN, FUN_LOW);
+	funDigitalWrite(GATE_VCC1_PIN, FUN_HIGH); /* OFF (P-ch) */
+	funDigitalWrite(GATE_GND8_PIN, FUN_LOW);  /* OFF (N-ch) */
+	funDigitalWrite(GATE_GND7_PIN, FUN_LOW);  /* OFF (N-ch) */
+	funDigitalWrite(GATE_GND4_PIN, FUN_LOW);  /* OFF (N-ch) */
+	funPinMode(GATE_VCC1_PIN, GPIO_CFGLR_OUT_10Mhz_PP);
 	funPinMode(GATE_GND8_PIN, GPIO_CFGLR_OUT_10Mhz_PP);
 	funPinMode(GATE_GND7_PIN, GPIO_CFGLR_OUT_10Mhz_PP);
+	funPinMode(GATE_GND4_PIN, GPIO_CFGLR_OUT_10Mhz_PP);
 }
 
-/* The ONLY writer of the master's gate pins after init. Only
- * contacts 7 and 8 have gates fitted; anything else is a no-op
+/* The ONLY writers of the master's gate pins after init. Only
+ * the fitted contacts do anything; anything else is a no-op
  * (the servable-map check keeps such contacts out entirely). */
 static void gate_gnd_set(int contact, int on)
 {
@@ -357,8 +421,40 @@ static void gate_gnd_set(int contact, int on)
 		funDigitalWrite(GATE_GND8_PIN, on ? FUN_HIGH : FUN_LOW);
 	} else if (contact == 7) {
 		funDigitalWrite(GATE_GND7_PIN, on ? FUN_HIGH : FUN_LOW);
+	} else if (contact == 4) {
+		funDigitalWrite(GATE_GND4_PIN, on ? FUN_HIGH : FUN_LOW);
 	}
 }
+
+/* The master's own VCC gate (Q1, contact 1 / B1): P-channel,
+ * LOW = on. The other two VCC gates are the slave's and are
+ * driven over the bus (gates_set_vcc). */
+static void gate_vcc1_set(int on)
+{
+	funDigitalWrite(GATE_VCC1_PIN, on ? FUN_LOW : FUN_HIGH);
+}
+
+/* Which contacts the fitted gates can serve — every map in the
+ * table qualifies; the check stays as the second door in, so a
+ * future map without gates is refused, never powered. */
+static int map_servable(const powermap_t *m)
+{
+	return (m->vcc == 16 || m->vcc == 13 || m->vcc == 1) &&
+	       (m->gnd == 8 || m->gnd == 7 || m->gnd == 4);
+}
+
+/* Gate source / ref strings for the console lines, per map.
+ * Macros, not functions: in the product build printf compiles
+ * away, and a static function referenced only from printf calls
+ * would warn as unused. */
+#define gate_src_vcc(m) ((m)->vcc == 16 ? "slave PC0" : \
+                         (m)->vcc == 13 ? "slave PD0" : "master PC0")
+#define gate_src_gnd(m) ((m)->gnd == 8 ? "master PD0" : \
+                         (m)->gnd == 7 ? "master PC3" : "master PC5")
+#define gate_ref_vcc(m) ((m)->vcc == 16 ? "Q9 (slave PC0)" : \
+                         (m)->vcc == 13 ? "Q2 (slave PD0)" : "Q1 (master PC0)")
+#define gate_ref_gnd(m) ((m)->gnd == 8 ? "Q6 (master PD0)" : \
+                         (m)->gnd == 7 ? "Q5 (master PC3)" : "Q3 (master PC5)")
 
 static const powermap_t *pwr_map; /* map currently applied */
 static int      pwr_active;       /* one of our gates is on */
@@ -374,25 +470,37 @@ static int read_mv(int contact)
 /*
  * Fresh-ack rule (plan §6): a SET_GATES is only believed once a
  * POLL that was SENT AFTER it reports the slave's gate latch in
- * the requested state (POLL_STATUS_VCC_ON). The bus is
- * single-master and the slave speaks only when spoken to, so
- * that reply cannot predate the SET_GATES it confirms.
+ * the requested state (POLL_STATUS_VCC_ON / _VCC13_ON). The bus
+ * is single-master and the slave speaks only when spoken to, so
+ * that reply cannot predate the SET_GATES it confirms. For the
+ * master's own VCC gate (contact 1) there is no bus: this chip
+ * wrote the latch itself, and the write is the state.
  */
-static int gates_confirm_vcc(int want_on)
+static int gates_confirm_vcc(const powermap_t *m, int want_on)
 {
+	if (m->vcc == 1) return 1; /* local gate: the write is the state */
 	frame_t f;
 	if (!bus_cmd(CMD_POLL, NULL, 0, &f) || f.len < 2) return 0;
-	return ((f.payload[1] & POLL_STATUS_VCC_ON) != 0) == !!want_on;
+	uint8_t bit = (m->vcc == 13) ? POLL_STATUS_VCC13_ON : POLL_STATUS_VCC_ON;
+	return ((f.payload[1] & bit) != 0) == !!want_on;
 }
 
-static int gates_set_vcc(int on)
+static int gates_set_vcc(const powermap_t *m, int on)
 {
-	uint8_t b = on ? GATE_BIT_VCC16 : 0;
+	if (m->vcc == 1) {
+		gate_vcc1_set(on);
+		return gates_confirm_vcc(m, on);
+	}
+	/* The payload byte is the slave's complete gate state:
+	 * turning one VCC gate on turns the other off. They are
+	 * never on together — a map has exactly one VCC contact. */
+	uint8_t b = 0;
+	if (on) b = (m->vcc == 13) ? GATE_BIT_VCC13 : GATE_BIT_VCC16;
 	frame_t f;
 	if (!bus_cmd(CMD_SET_GATES, &b, 1, &f) ||
 	    f.len < 1 || f.payload[0] != BUS_ACK)
 		return 0;
-	return gates_confirm_vcc(on);
+	return gates_confirm_vcc(m, on);
 }
 
 /*
@@ -409,7 +517,7 @@ static void power_abort(const char *tag)
 	uint32_t t0 = bus_now();
 	int confirmed = 0;
 	while ((uint32_t)(bus_now() - t0) < BUS_MS(1000)) {
-		if (gates_set_vcc(0)) { confirmed = 1; break; }
+		if (pwr_map && gates_set_vcc(pwr_map, 0)) { confirmed = 1; break; }
 		Delay_Ms(10);
 	}
 	(void)confirmed; /* its only reader is the console line below */
@@ -431,14 +539,14 @@ static void power_off(void)
 {
 	if (!pwr_active) return;
 	all_contacts_hiz(); /* §6: channels Hi-Z before power removal */
-	if (!gates_set_vcc(0)) {
+	if (!gates_set_vcc(pwr_map, 0)) {
 		power_abort("BUS ERR - VCC-off unconfirmed during power_off");
 		return;
 	}
 	gate_gnd_set(pwr_map->gnd, 0);
 	pwr_active = 0;
-	printf("  Power off: VCC 16 OFF (confirmed), GND %d OFF.\r\n",
-	       pwr_map->gnd);
+	printf("  Power off: VCC %d OFF (confirmed), GND %d OFF.\r\n",
+	       pwr_map->vcc, pwr_map->gnd);
 }
 
 /*
@@ -455,13 +563,13 @@ static int power_on(const powermap_t *m)
 	gate_gnd_set(m->gnd, 1); /* GND first, every map (§6) */
 	pwr_active = 1;
 	Delay_Ms(1);             /* §6 settle */
-	printf("  GND contact %d ON (%s).\r\n", m->gnd,
-	       m->gnd == 8 ? "master PD0" : "master PC3");
-	if (!gates_set_vcc(1)) {
+	printf("  GND contact %d ON (%s).\r\n", m->gnd, gate_src_gnd(m));
+	if (!gates_set_vcc(m, 1)) {
 		power_abort("BUS ERR - VCC gate unconfirmed at power-on");
 		return 0;
 	}
-	printf("  VCC contact 16 ON (slave PC0) - confirmed.\r\n");
+	printf("  VCC contact %d ON (%s) - confirmed.\r\n",
+	       m->vcc, gate_src_vcc(m));
 	return 1;
 }
 
@@ -556,7 +664,7 @@ static void stage2_census(const powermap_t *m, int span)
 	 * whole span, in DUT pin order. */
 	printf("  Pin voltages (powered, Hi-Z):\r\n");
 	for (int pin = 1; pin <= span; pin++) {
-		int c = pin_to_contact(pin, span);
+		int c = pin_to_contact_m(m, pin);
 		int mv = read_mv(c);
 		printf("  PIN %2d : %d.%02d V\r\n", pin,
 		       mv / 1000, (mv % 1000) / 10);
@@ -592,7 +700,7 @@ static void stage2_family(const powermap_t *m, int span,
 	printf("  Release test (INPUT): LOW 10 us, sample ~3 us, thr 0.50 V.\r\n");
 	int ls = 0, cmos = 0;
 	for (int pin = 1; pin <= span && pwr_active; pin++) {
-		int c = pin_to_contact(pin, span);
+		int c = pin_to_contact_m(m, pin);
 		if (c == m->vcc || c == m->gnd) continue;
 		if (pin_class[pin] != PINCLS_INPUT) continue;
 		int mv = release_test_mv(c);
@@ -661,14 +769,74 @@ static void stage2_family(const powermap_t *m, int span,
 
 /* Release the pin, pull it TOWARD the value about to be driven,
  * wait, ADC-read (plan §7 Stage 3). Returns millivolts. The POC
- * never actually drives the pin — the probe IS the test. */
+ * never actually drives the pin — the probe IS the test.
+ * The first conversion after the channel switch is DISCARDED:
+ * the ADC sampling capacitor arrives holding the previous
+ * channel's voltage, and on a weakly pulled node one conversion
+ * may not charge it fully — the same physics the release test's
+ * zeroing conversion exists for (channels.h). The throwaway
+ * conversion leaves the capacitor at this node's voltage, so
+ * the kept conversion starts from the node itself. (For a
+ * slave contact the two READCH round trips play the same
+ * roles: the first converts — and is dropped — the second is
+ * believed.) */
 static int fight_probe_mv(int contact, int toward_one)
 {
 	set_contact(contact, toward_one ? CHMODE_PULLUP : CHMODE_PULLDN);
 	Delay_Us(FIGHT_SETTLE_US);
+	(void)read_mv(contact); /* first conversion after the switch: dropped */
 	int mv = read_mv(contact);
 	set_contact(contact, CHMODE_HIZ);
 	return mv;
+}
+
+static int med3(int a, int b, int c)
+{
+	if (a > b) { int t = a; a = b; b = t; }
+	if (b > c) { int t = b; b = c; c = t; }
+	if (a > b) { int t = a; a = b; b = t; }
+	return b;
+}
+
+/*
+ * One pin's fight verdict: 3 probe rounds, majority rule, per
+ * direction. A round votes "holds HIGH" when its pull-down
+ * probe stays above FIGHT_HIGH_MV and "holds LOW" when its
+ * pull-up probe stays below FIGHT_LOW_MV; two of three rounds
+ * carry the verdict. A single corrupted conversion — sampling-
+ * capacitor carryover is the known suspect — can no longer
+ * flip a pin on its own (the 74HC14 bench miss: one output pin
+ * of an otherwise clean run classified INPUT on one probe).
+ * In the console build, any non-unanimous round set is logged
+ * with its counts, so the next bench run shows whether a miss
+ * was noise (rounds disagree) or systematic (all rounds
+ * wrong). Returns 0 on success, -1 on bus fault; the median
+ * probe voltages go to *med_v0 / *med_v1 for the console line.
+ */
+static int fight_verdict(int contact, int pin,
+                         int *holds_high, int *holds_low,
+                         int *med_v0, int *med_v1)
+{
+	int v0[3], v1[3];
+	int nh = 0, nl = 0;
+	for (int r = 0; r < 3; r++) {
+		v0[r] = fight_probe_mv(contact, 0);
+		if (bus_fault) return -1;
+		v1[r] = fight_probe_mv(contact, 1);
+		if (bus_fault) return -1;
+		if (v0[r] > FIGHT_HIGH_MV) nh++;
+		if (v1[r] < FIGHT_LOW_MV) nl++;
+	}
+	*holds_high = nh >= 2;
+	*holds_low = nl >= 2;
+	*med_v0 = med3(v0[0], v0[1], v0[2]);
+	*med_v1 = med3(v1[0], v1[1], v1[2]);
+#ifdef DEBUG
+	if ((nh != 0 && nh != 3) || (nl != 0 && nl != 3))
+		printf("  PIN %2d : probe rounds disagree (holds-HIGH %d/3, holds-LOW %d/3) - majority rules.\r\n",
+		       pin, nh, nl);
+#endif
+	return 0;
 }
 
 static void stage3_classify(const powermap_t *m, int span,
@@ -677,54 +845,52 @@ static void stage3_classify(const powermap_t *m, int span,
 	*n_in = 0;
 	*n_out = 0;
 	for (int pin = 1; pin <= span && pwr_active; pin++) {
-		int c = pin_to_contact(pin, span);
+		int c = pin_to_contact_m(m, pin);
 		if (c == m->vcc) {
 			pin_class[pin] = PINCLS_POWER;
 			printf("  PIN %2d : %s       power switch %s\r\n", pin,
-			       "VCC", "Q9 (slave PC0)");
+			       "VCC", gate_ref_vcc(m));
 			continue;
 		}
 		if (c == m->gnd) {
 			pin_class[pin] = PINCLS_POWER;
 			printf("  PIN %2d : %s       power switch %s\r\n", pin,
-			       "GND", m->gnd == 8 ? "Q6 (master PD0)" : "Q5 (master PC3)");
+			       "GND", gate_ref_gnd(m));
 			continue;
 		}
-		/* Probe toward 0: a pin holding the node ABOVE 2.2 V
-		 * against the pull-down is driving HIGH. */
-		int v0 = fight_probe_mv(c, 0);
-		if (bus_fault) {
+		/* The fight verdict (3 rounds, majority, per
+		 * direction): holding the node ABOVE 2.2 V against
+		 * the pull-down is driving HIGH; holding it BELOW
+		 * 0.8 V against the pull-up is driving LOW. */
+		int hh, hl, mv0, mv1;
+		(void)mv0; /* read only by the console lines below */
+		(void)mv1;
+		if (fight_verdict(c, pin, &hh, &hl, &mv0, &mv1) != 0) {
 			power_abort("BUS ERR - no slave reply (classification)");
 			return;
 		}
-		if (v0 > FIGHT_HIGH_MV) {
+		if (hh) {
 			(*n_out)++;
 			pin_class[pin] = PINCLS_OUTPUT;
 			printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) against pull-%s\r\n",
-			       pin, "HIGH", v0 / 1000, (v0 % 1000) / 10, "down");
+			       pin, "HIGH", mv0 / 1000, (mv0 % 1000) / 10, "down");
 			continue;
 		}
-		/* Probe toward 1: a pin holding the node BELOW 0.8 V
-		 * against the pull-up is driving LOW. */
-		int v1 = fight_probe_mv(c, 1);
-		if (bus_fault) {
-			power_abort("BUS ERR - no slave reply (classification)");
-			return;
-		}
-		if (v1 < FIGHT_LOW_MV) {
+		if (hl) {
 			(*n_out)++;
 			pin_class[pin] = PINCLS_OUTPUT;
 			printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) against pull-%s\r\n",
-			       pin, "LOW", v1 / 1000, (v1 % 1000) / 10, "up");
+			       pin, "LOW", mv1 / 1000, (mv1 % 1000) / 10, "up");
 			continue;
 		}
 		/* No drive-back on either probe: the pin follows the
 		 * pulls. Stage 0 arbitrates the label: a pin WITH diode
 		 * structure that follows pulls is an input; a pin with
 		 * none is not bonded to the die (NC). A disabled
-		 * tri-state output also lands on INPUT here — the known
-		 * POC limitation; only functional vectors can split
-		 * those, and vectors are later work. */
+		 * tri-state output also lands on one of these two —
+		 * its enable pin floated through every probe above,
+		 * nothing drove it — which is what the enable-aware
+		 * re-probe after this loop repairs. */
 		if (populated[c]) {
 			(*n_in)++;
 			pin_class[pin] = PINCLS_INPUT;
@@ -738,6 +904,82 @@ static void stage3_classify(const powermap_t *m, int span,
 			       PWR_LIMIT_MS / 1000);
 			power_off();
 			return;
+		}
+	}
+
+	/* Enable-aware re-probe (tri-state parts): with every other
+	 * pin floating, a tri-state part's outputs can never be
+	 * enabled, so a 74HC125 classifies every output INPUT (or
+	 * NC) above and no library entry matches — the bench hole
+	 * of 2027-01-01 (the probe's idle state is unchanged since
+	 * the powered POC was built; the part was simply never
+	 * benched). Re-probe the follows-pulls pins (INPUT and NC)
+	 * with the INPUT-classified pins driven LOW as a group,
+	 * then HIGH as a group. Every tri-state part in the library
+	 * enables on one of the two levels — its OE pins are
+	 * genuine inputs, so they are in the driven group — and an
+	 * output that then drives fights its probe and is
+	 * reclassified below. A genuine input cannot fight however
+	 * the group sits, and an unbonded pin follows every pull,
+	 * so no correct verdict from the first pass can change;
+	 * the host sim proves both directions over the whole model
+	 * set (tools/sim_stage4.py, honest_classify). Outputs a
+	 * group pass cannot reach (open-collector parts needing
+	 * mixed per-pin levels: 47, 156, 266) stay INPUT and are
+	 * still carried by the Stage-4 tri-state rule. */
+	if (pwr_active && *n_in > 0) {
+		printf("  Enable-aware re-probe: follows-pulls pins re-probed with the inputs driven LOW, then HIGH.\r\n");
+		for (int lvl = 0; lvl <= 1 && pwr_active; lvl++) {
+			int grouped = 0;
+			for (int pin = 1; pin <= span; pin++) {
+				if (pin_class[pin] != PINCLS_INPUT) continue;
+				set_contact(pin_to_contact_m(m, pin),
+				            lvl ? CHMODE_DRIVE1 : CHMODE_DRIVE0);
+				grouped = 1;
+			}
+			if (bus_fault) {
+				power_abort("BUS ERR - no slave reply (classification)");
+				return;
+			}
+			if (!grouped) break;
+			for (int pin = 1; pin <= span && pwr_active; pin++) {
+				if (pin_class[pin] != PINCLS_INPUT &&
+				    pin_class[pin] != PINCLS_NC)
+					continue;
+				int c = pin_to_contact_m(m, pin);
+				int was = pin_class[pin];
+				int hh, hl, mv0, mv1;
+				(void)mv0; /* read only by the console line below */
+				(void)mv1;
+				if (fight_verdict(c, pin, &hh, &hl, &mv0, &mv1) != 0) {
+					power_abort("BUS ERR - no slave reply (classification)");
+					return;
+				}
+				if (hh || hl) {
+					if (was == PINCLS_INPUT) (*n_in)--;
+					(*n_out)++;
+					pin_class[pin] = PINCLS_OUTPUT;
+					printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) against pull-%s (enable-aware re-probe, group %s)\r\n",
+					       pin, hh ? "HIGH" : "LOW",
+					       hh ? mv0 / 1000 : mv1 / 1000,
+					       hh ? (mv0 % 1000) / 10 : (mv1 % 1000) / 10,
+					       hh ? "down" : "up",
+					       lvl ? "HIGH" : "LOW");
+				} else if (was == PINCLS_INPUT) {
+					/* Still an input: restore its group
+					 * drive (the probe left it Hi-Z) so
+					 * the rest of the pass sees the
+					 * full group driven. */
+					set_contact(c, lvl ? CHMODE_DRIVE1 : CHMODE_DRIVE0);
+				}
+				if (power_expired()) {
+					printf("  Power limit (%d s) - removing power.\r\n",
+					       PWR_LIMIT_MS / 1000);
+					power_off();
+					return;
+				}
+			}
+			all_contacts_hiz();
 		}
 	}
 }
@@ -806,9 +1048,13 @@ static void stage3_classify(const powermap_t *m, int span,
 /* separate step after it: the datasheet allows changing D/U̅ only  */
 /* while CE̅ or CLK is HIGH (Claude, Stage 4 review).               */
 /*                                                                     */
-/* Tri-state rule (74HC125/126): at Stage 3 a disabled tri-state     */
-/* output classifies as INPUT, so exact mask equality would reject  */
-/* the very parts the entries describe. A tri-state entry matches   */
+/* Tri-state rule (74HC125/126): a tri-state output that Stage 3     */
+/* could not enable classifies as INPUT (Stage 3's enable-aware     */
+/* re-probe now drives the enables and recovers most of them as     */
+/* OUTPUT; outputs reachable only under mixed per-pin levels — the  */
+/* open-collector 47/156/266 — still land here), so exact mask      */
+/* equality would reject the very parts the entries describe.       */
+/* A tri-state entry matches   */
 /* when every pin it will drive is classified INPUT and declared an */
 /* input, every entry output is classified OUTPUT or INPUT (never  */
 /* the reverse, never NC/power), and no classified pin is left      */
@@ -875,7 +1121,7 @@ typedef struct {
  * (format PK1 + tuple index + PK3 slave store: see
  * gen_library.py). Regenerate with:
  *   (cd firmware/poc && python3 tools/gen_library.py) */
-#define NLIB 145
+#define NLIB 143
 #define S4_NRES 5
 static const uint32_t S4_DICT[] = {
 	0x1B1B1910u, 0x1B1B030Au, 0x1B1B1019u, 0x1B1B0A03u,
@@ -899,8 +1145,8 @@ static const uint8_t S4_STRS[] = {
 	0x31, 0x39, 0x33, 0x00, 0x30, 0x30, 0x00, 0x4E, 0x41, 0x4E, 0x44, 0x20,
 	0x28, 0x30, 0x30, 0x2F, 0x31, 0x33, 0x32, 0x29, 0x00, 0x30, 0x38, 0x00,
 	0x41, 0x4E, 0x44, 0x00, 0x33, 0x32, 0x00, 0x4F, 0x52, 0x00, 0x30, 0x34,
-	0x00, 0x68, 0x65, 0x78, 0x20, 0x69, 0x6E, 0x76, 0x65, 0x72, 0x74, 0x65,
-	0x72, 0x00,
+	0x00, 0x36, 0x58, 0x20, 0x69, 0x6E, 0x76, 0x65, 0x72, 0x74, 0x65, 0x72,
+	0x00,
 };
 /* Packed index: S4_TUP holds the unique (in_mask,
  * out_mask) pairs; S4_TIDX[i] selects entry i's pair;
@@ -928,9 +1174,8 @@ static const uint16_t S4_TUP[] = {
 	0x7E7F, 0x0100, 0x5F7F, 0x2000, 0x417F, 0x3E00, 0x617F, 0x1E00,
 	0x7000, 0x0E5F, 0x0003, 0x1D34, 0x1F7C, 0x6003, 0x7F7E, 0x0001,
 	0x007E, 0x7F01, 0x363E, 0x4941, 0x607F, 0x1F00, 0x2277, 0x1980,
-	0x0837, 0x3180, 0x89EF, 0x6600, 0x2067, 0x0D80, 0x2061, 0x0D80,
-	0x2007, 0x0D80, 0x01BF, 0x1E00, 0x106E, 0xE781, 0x81EF, 0x7600,
-	0x2554, 0x4A2A,
+	0x0837, 0x3180, 0x2067, 0x0D80, 0x2061, 0x0D80, 0x2007, 0x0D80,
+	0x01BF, 0x1E00, 0x2554, 0x4A2A, 0x0063, 0x0014,
 };
 static const uint8_t S4_TIDX[] = {
 	0x00, 0x01, 0x01, 0x01, 0x02, 0x00, 0x00, 0x01, 0x03, 0x01, 0x01, 0x04,
@@ -944,8 +1189,7 @@ static const uint8_t S4_TIDX[] = {
 	0x33, 0x34, 0x35, 0x04, 0x14, 0x36, 0x19, 0x08, 0x37, 0x38, 0x39, 0x0A,
 	0x00, 0x3A, 0x3B, 0x09, 0x09, 0x3C, 0x3D, 0x3D, 0x1F, 0x20, 0x20, 0x0F,
 	0x20, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x3D, 0x45, 0x45, 0x34,
-	0x46, 0x47, 0x48, 0x47, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F, 0x50,
-	0x50,
+	0x46, 0x47, 0x48, 0x47, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4D, 0x4E,
 };
 static const uint8_t S4_FLAGS[] = {
 	0x00, 0x11, 0x12, 0x13, 0x16, 0x00, 0x00, 0x14, 0x15, 0x97, 0x98, 0x09,
@@ -959,8 +1203,7 @@ static const uint8_t S4_FLAGS[] = {
 	0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x19, 0x09, 0x19,
 	0x00, 0x89, 0x09, 0x89, 0x09, 0x09, 0x09, 0x09, 0x1A, 0x1A, 0x1A, 0x1A,
 	0x1A, 0x0A, 0x0A, 0x0A, 0x1A, 0x0A, 0x8A, 0x0A, 0x8A, 0x0A, 0x0A, 0x0A,
-	0x0A, 0x39, 0x39, 0x39, 0x59, 0x49, 0x49, 0x49, 0x19, 0x79, 0x79, 0x69,
-	0x69,
+	0x0A, 0x39, 0x39, 0x39, 0x49, 0x49, 0x49, 0x19, 0x59, 0x59, 0xAA,
 };
 static const uint16_t S4_MOFF[] = {
 	0x0000, 0x0014, 0x001D, 0x0026, 0x002F,
@@ -1067,7 +1310,8 @@ static int s4_fetch(unsigned idx, libentry_t *e)
 
 /* --- Stage-4 engine ------------------------------------------------ */
 
-static int      s4_span;
+static const powermap_t *s4_map; /* the applied map: the engine
+                               * converts DUT pins through its seat */
 static uint16_t s4_cls_in, s4_cls_out; /* Stage-3 classification masks */
 static uint16_t s4_drive_ok;  /* pins the running entry may drive:
                                * entry inputs ∩ classified INPUT —
@@ -1090,7 +1334,7 @@ static int      s4_modulus;   /* modulus recorded by the last COUNT */
 static int s4_drive(int pin, int level)
 {
 	if (!(s4_drive_ok & PB(pin))) return -1; /* structural refusal */
-	set_contact(pin_to_contact(pin, s4_span),
+	set_contact(pin_to_contact_m(s4_map, pin),
 	            level ? CHMODE_DRIVE1 : CHMODE_DRIVE0);
 	s4_level[pin] = (uint8_t)(level != 0);
 	return bus_fault ? -1 : 0;
@@ -1098,7 +1342,7 @@ static int s4_drive(int pin, int level)
 
 static int s4_read(int pin)
 {
-	return read_mv(pin_to_contact(pin, s4_span)) >= S4_LOGIC_MV;
+	return read_mv(pin_to_contact_m(s4_map, pin)) >= S4_LOGIC_MV;
 }
 
 static int s4_read_q(const libentry_t *e)
@@ -1131,7 +1375,7 @@ static int s4_pulse(int pin, int n)
 static int s4_is_z(int pin)
 {
 	if (!(s4_probe_ok & PB(pin))) return -1;
-	int c = pin_to_contact(pin, s4_span);
+	int c = pin_to_contact_m(s4_map, pin);
 	set_contact(c, CHMODE_PULLUP);
 	Delay_Us(FIGHT_SETTLE_US);
 	int up = read_mv(c);
@@ -1147,7 +1391,7 @@ static void s4_release_entry(const libentry_t *e)
 {
 	for (int pin = 1; pin <= 16; pin++) {
 		if (e->in_mask & PB(pin)) {
-			set_contact(pin_to_contact(pin, s4_span), CHMODE_HIZ);
+			set_contact(pin_to_contact_m(s4_map, pin), CHMODE_HIZ);
 			s4_level[pin] = 0;
 		}
 	}
@@ -1390,7 +1634,7 @@ static void stage4_identify(const powermap_t *m, int span,
 	ui_name[0] = 0;
 	ui_func[0] = 0;
 #endif
-	s4_span = span;
+	s4_map = m;
 	s4_cls_in = 0;
 	s4_cls_out = 0;
 	for (int pin = 1; pin <= span; pin++) {
@@ -1427,107 +1671,26 @@ static void stage4_identify(const powermap_t *m, int span,
 			 * entries end on EXPECT_Z — so a name printed on
 			 * an unconfirmed rail could be a phantom verdict.
 			 * No name is printed on the abort path. */
-			if (!gates_confirm_vcc(1)) {
+			if (!gates_confirm_vcc(m, 1)) {
 				power_abort("BUS ERR - VCC lost in Stage 4; ID discarded");
 				return;
 			}
 			char name[128];
 			s4_compose_name(e, name, sizeof(name));
 #ifndef DEBUG
-			/* The OLED name: the composed name, unless it
-			 * wraps past the result screen's 2-line name
-			 * field. Auditing all 435 composed names
-			 * (145 entries x 3 families) against the wrap
-			 * found fourteen that need 3 lines; each gets a
-			 * compact two-line form here. The console
-			 * string above (and its sim mirror) is
-			 * untouched in every case. */
-			snprintf(ui_name, sizeof(ui_name), "%s", name);
-			if (e->kind == EK_INV) {
-				/* The console's full union name is 66
-				 * chars — it cannot fit the name
-				 * field at all. */
-				if (fam_class == FAM_LS)
-					snprintf(ui_name, sizeof(ui_name),
-					         "HEX INVERTER\n74LS04 / 74LS14");
-				else if (fam_class == FAM_CMOS)
-					snprintf(ui_name, sizeof(ui_name),
-					         "HEX INVERTER\n04/14/40106/4069/4584");
-				else
-					snprintf(ui_name, sizeof(ui_name),
-					         "HEX INVERTER\n(FAMILY INDET.)");
-			} else if (e->kind == EK_NAND_TWIN &&
-			           fam_class == FAM_LS) {
-				snprintf(ui_name, sizeof(ui_name),
-				         "74LS00 / 74LS132\n(SCHMITT SPLIT N/A)");
-			} else if (e->kind == EK_NAND_TWIN &&
-			           fam_class == FAM_CMOS) {
-				snprintf(ui_name, sizeof(ui_name),
-				         "74HC-CLASS 00 / 132\nNAND (SCHMITT N/A)");
-			} else if (e->kind == EK_BUF125 &&
-			           fam_class == FAM_CMOS) {
-				snprintf(ui_name, sizeof(ui_name),
-				         "74HC-CLASS 125\nTRI-STATE BUF, OE LOW");
-			} else if (e->kind == EK_BUF126 &&
-			           fam_class == FAM_CMOS) {
-				snprintf(ui_name, sizeof(ui_name),
-				         "74HC-CLASS 126\nTRI-STATE BUF, OE HI");
-			} else if (e->kind == EK_PART &&
-			           fam_class == FAM_CMOS &&
-			           strcmp(e->base, "163") == 0) {
-				snprintf(ui_name, sizeof(ui_name),
-				         "74HC-CLASS 163\nBINARY CTR, SYNC CLR");
-			} else if (e->kind == EK_PART &&
-			           fam_class == FAM_CMOS &&
-			           strcmp(e->base, "182") == 0) {
-				snprintf(ui_name, sizeof(ui_name),
-				         "74HC-CLASS 182 /\nCD40182B CARRY");
-			} else if (e->kind == EK_PART &&
-			           fam_class != FAM_LS &&
-			           fam_class != FAM_CMOS &&
-			           strcmp(e->base, "182") == 0) {
-				snprintf(ui_name, sizeof(ui_name),
-				         "LOOK-AHEAD CARRY 182\n(FAMILY INDET.)");
-			} else if (e->kind == EK_PART &&
-			           fam_class != FAM_LS &&
-			           fam_class != FAM_CMOS &&
-			           strcmp(e->base, "03") == 0) {
-				snprintf(ui_name, sizeof(ui_name),
-				         "NAND OPEN-DRAIN 03/38\n(FAMILY INDET.)");
-			} else if (e->kind == EK_PART &&
-			           fam_class != FAM_LS &&
-			           fam_class != FAM_CMOS &&
-			           strcmp(e->base, "05") == 0) {
-				snprintf(ui_name, sizeof(ui_name),
-				         "HEX INVERTER, OD\n(FAMILY INDET.)");
-			} else if (e->kind == EK_PART &&
-			           fam_class != FAM_LS &&
-			           fam_class != FAM_CMOS &&
-			           strcmp(e->base, "156") == 0) {
-				snprintf(ui_name, sizeof(ui_name),
-				         "DUAL DEMUX OPEN-DRAIN\n(FAMILY INDET.)");
-			} else if (e->kind == EK_CD &&
-			           fam_class != FAM_LS &&
-			           fam_class != FAM_CMOS &&
-			           strcmp(e->base, "4086") == 0) {
-				snprintf(ui_name, sizeof(ui_name),
-				         "4-WIDE AOI EXPANDABLE\n(FAMILY INDET.)");
-			} else if (e->kind == EK_CD &&
-			           fam_class != FAM_LS &&
-			           fam_class != FAM_CMOS &&
-			           strcmp(e->base, "4029") == 0) {
-				snprintf(ui_name, sizeof(ui_name),
-				         "PRESET UP/DOWN CTR\n(FAMILY INDET.)");
-			}
-			/* The function/detail line: the modulus the
-			 * winning run's COUNT step confirmed, else
-			 * the entry's label (ui_func_line shortens
-			 * it for the screen; the console's label is
-			 * untouched). s4_modulus was reset at the
+			/* Result screen v4: ui_screen_v4 builds the
+			 * OLED name rows (family + IC code only; a
+			 * mixed candidate set combines on one line,
+			 * the hex-inverter union's two aside)
+			 * and the function row from the entry, the
+			 * family verdict and the confirmed modulus.
+			 * The console name above (and its sim mirror)
+			 * is untouched. s4_modulus was reset at the
 			 * start of the winning s4_run_entry(), so it
 			 * holds exactly this entry's confirmed
 			 * modulus, or 0 if it recorded none. */
-			ui_func_line(e->label, s4_modulus,
+			ui_screen_v4(e->kind, e->base, e->label, fam_class,
+			             s4_modulus, ui_name, sizeof(ui_name),
 			             ui_func, sizeof(ui_func));
 #endif
 			if (e->kind == EK_COUNTER && s4_modulus)
@@ -1541,46 +1704,77 @@ static void stage4_identify(const powermap_t *m, int span,
 		printf("    -> no match.\r\n");
 	}
 	if (!pwr_active) return;
-	if (!eligible)
+	/* CD4046B possible match. The 4046 has no library entry
+	 * (its PLL function is not testable on this hardware),
+	 * but its classification fingerprint is unique: on the
+	 * Standard DIP-16 map, pins 1/2/4/13 classify OUTPUT and
+	 * pins 3/5/9/10/14 INPUT. The R/C timing pins 6/7/11/12
+	 * read semi-driven and pin 15 is a Zener tap, so the
+	 * match rests ONLY on the stable pins above; the sim
+	 * (sim_stage4) guards the uniqueness against every
+	 * library entry as the library grows. */
+	int possible_4046 = 0;
+	if (eligible && !identified && m == &MAPS[0]) {
+		static const uint8_t sig_out[] = { 1, 2, 4, 13 };
+		static const uint8_t sig_in[]  = { 3, 5, 9, 10, 14 };
+		possible_4046 = 1;
+		for (unsigned i = 0;
+		     i < sizeof(sig_out) / sizeof(sig_out[0]); i++)
+			if (pin_class[sig_out[i]] != PINCLS_OUTPUT)
+				possible_4046 = 0;
+		for (unsigned i = 0;
+		     i < sizeof(sig_in) / sizeof(sig_in[0]); i++)
+			if (pin_class[sig_in[i]] != PINCLS_INPUT)
+				possible_4046 = 0;
+	}
+	if (possible_4046) {
+		printf("[SCAN] Stage 4: Possible: CD4046B (fingerprint only; PLL not testable).\r\n");
+#ifndef DEBUG
+		snprintf(ui_name, sizeof(ui_name), "POSSIBLE CD4046B");
+		/* "PLL - FINGERPRINT ONLY" is 22 chars; the row
+		 * holds 21, so the space after the dash is the
+		 * one sacrificed. */
+		snprintf(ui_func, sizeof(ui_func),
+		         "PLL -FINGERPRINT ONLY");
+#endif
+	} else if (!eligible)
 		printf("[SCAN] Stage 4: no entry matches the pattern.\r\n");
 	else if (!identified)
 		printf("[SCAN] Stage 4: no match - fingerprint stands.\r\n");
 }
 
 #ifndef DEBUG
-/* Per-contact letters for the OLED result screen's pin map, in
- * socket-contact order (index 1..16): V/G from the applied map,
- * I/O from the Stage-3 classes (recorded per DUT pin, converted
- * here), X for a contact Stage 3 called NC, '-' for a contact
- * outside the part's span. */
+/* Per-pin letters for the OLED result screen's pin map, in DUT
+ * pin order (index 1..span): V/G from the applied map, I/O from
+ * the Stage-3 classes, X for a pin Stage 3 called NC, '-' for a
+ * pin outside the part's span. The drawing shows the part in its
+ * own pin order whatever seat it sits in. */
 static void ui_letters(const powermap_t *m, int span,
                        const uint8_t *pin_class, char letters[17])
 {
-	for (int c = 1; c <= 16; c++) {
-		if (!in_span(c, span)) { letters[c] = '-'; continue; }
-		if (c == m->vcc)       { letters[c] = 'V'; continue; }
-		if (c == m->gnd)       { letters[c] = 'G'; continue; }
-		int pin = contact_to_pin(c, span);
-		letters[c] = pin_class[pin] == PINCLS_INPUT  ? 'I' :
-		             pin_class[pin] == PINCLS_OUTPUT ? 'O' : 'X';
+	for (int pin = 1; pin <= 16; pin++) {
+		if (pin > span) { letters[pin] = '-'; continue; }
+		int c = pin_to_contact_m(m, pin);
+		if (c == m->vcc)      { letters[pin] = 'V'; continue; }
+		if (c == m->gnd)      { letters[pin] = 'G'; continue; }
+		letters[pin] = pin_class[pin] == PINCLS_INPUT  ? 'I' :
+		               pin_class[pin] == PINCLS_OUTPUT ? 'O' : 'X';
 	}
 }
 #endif
 
 static void run_powered_stages(const powermap_t *m, int span)
 {
-	/* Servable-map gate: the fitted gates reach exactly one VCC
-	 * contact (16) and two GND contacts (7, 8). Any other map is
-	 * refused here and never powered — this check, on top of
-	 * the Stage-1 match requirement, is the whole list of ways
-	 * in. There is no other caller of power_on(). */
-	if (m->vcc != 16 || (m->gnd != 7 && m->gnd != 8)) {
-		/* The values above are the Stage-1 result; the fitted
-		 * gates reach only VCC contact 16 and GND contacts
-		 * 7/8, which is all the console line needs to add. */
-		printf("[SCAN] Stage 2: SKIPPED - map \"%s\" : VCC contact %d, GND %d (fitted: VCC 16, GND 7/8).\r\n",
+	/* Servable-map gate: the fitted gates reach exactly the VCC
+	 * contacts {T1, T4, B1} and the GND contacts {B8, B7, B4} —
+	 * every map in the table. Any other map is refused here and
+	 * never powered — this check, on top of the Stage-1 match
+	 * requirement, is the whole list of ways in. There is no
+	 * other caller of power_on(). */
+	if (!map_servable(m)) {
+		printf("[SCAN] Stage 2: SKIPPED - map \"%s\" : VCC contact %d, GND %d (fitted: VCC T1/T4/B1, GND B8/B7/B4).\r\n",
 		       m->name, m->vcc, m->gnd);
-		printf("[SCAN] No power applied. (Full Lite-16: 9 MOSFETs.)\r\n");
+		printf("[SCAN] No power applied.\r\n");
 		return;
 	}
 
@@ -1621,7 +1815,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 			 * frame, and a long master stall (a slow printf
 			 * storm can do it) would otherwise let us report
 			 * classifications measured on an unpowered chip. */
-			if (!gates_confirm_vcc(1)) {
+			if (!gates_confirm_vcc(m, 1)) {
 				power_abort("BUS ERR - VCC lost while powered; discarded");
 			} else {
 				/* Stage 4 in the same powered session, gated
@@ -1645,9 +1839,11 @@ static void run_powered_stages(const powermap_t *m, int span)
 						          fam_class == FAM_LS ? "TTL-TYPE" :
 						          fam_class == FAM_CMOS ? "CMOS" :
 						          fam_class == FAM_MIXED ? "MIXED" : "UNKNOWN",
-						          contact_to_pin(m->vcc, span),
-						          contact_to_pin(m->gnd, span),
-						          m->name, span,
+						          contact_to_pin_m(m, m->vcc),
+						          contact_to_pin_m(m, m->gnd),
+						          span == 16 ? "DIP-16" :
+						          span == 14 ? "DIP-14" : "DIP-8",
+						          span,
 						          letters, n_in, n_out);
 					}
 #endif
@@ -1656,7 +1852,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 			}
 		}
 	}
-	printf("[SCAN] POC ends at Stage 4 (3/9 gates fitted).\r\n");
+	printf("[SCAN] POC ends at Stage 4 (all 6 power gates fitted).\r\n");
 }
 
 /*
@@ -1678,13 +1874,26 @@ static int pick_node(const uint8_t *cnt)
 	return best;
 }
 
+/* Contact -> DUT pin for the console log: the matched map's seat
+ * geometry when there is one (Appendix C: log pin numbers are
+ * the DUT's own — on a rotated seat the span geometry would name
+ * the wrong pins), else the plain span geometry. */
+static int log_pin(const powermap_t *m, int contact, int span)
+{
+	return m ? contact_to_pin_m(m, contact) : contact_to_pin(contact, span);
+}
+
 static void analyze_and_report(void)
 {
 	pop_count = 0;
+	uint16_t pop_mask = 0;
 	for (int c = 1; c <= 16; c++) {
 		populated[c] = (uint8_t)(gnd_mask[c] || vcc_mask[c] ||
 		                         gnd_cnt[c] || vcc_cnt[c]);
-		if (populated[c]) pop_count++;
+		if (populated[c]) {
+			pop_count++;
+			pop_mask |= (uint16_t)(1u << (c - 1));
+		}
 	}
 
 	if (bus_fault) {
@@ -1697,17 +1906,14 @@ static void analyze_and_report(void)
 		return;
 	}
 
-	/* Package span: smallest standard span containing all populated. */
+	/* Package span: the smallest seat shape containing every
+	 * populated contact. Span 14 has two seat shapes (standard
+	 * and T8-rotated); either one containing the census means a
+	 * DIP-14 part — the map match below decides which seat. */
 	int span = 16;
-	{
-		static const int spans[3] = { 8, 14, 16 };
-		for (int s = 0; s < 3; s++) {
-			int ok = 1;
-			for (int c = 1; c <= 16; c++)
-				if (populated[c] && !in_span(c, spans[s])) { ok = 0; break; }
-			if (ok) { span = spans[s]; break; }
-		}
-	}
+	if (!(pop_mask & ~seat_mask(SEAT_STD, 8))) span = 8;
+	else if (!(pop_mask & ~seat_mask(SEAT_STD, 14)) ||
+	         !(pop_mask & ~seat_mask(SEAT_ROT_T8, 14))) span = 14;
 
 	/* Common nodes: each rail must WIN clearly (pick_node). A
 	 * bare argmax made vcc_node nonzero almost always — a stray
@@ -1716,10 +1922,55 @@ static void analyze_and_report(void)
 	int gnd_node = pick_node(gnd_cnt);
 	int vcc_node = pick_node(vcc_cnt);
 
+	/* The map match is computed here, before anything prints,
+	 * so every pin number below can use the matched map's seat
+	 * geometry (see log_pin). One pass collects both kinds of
+	 * candidate; a candidate must fit the census — right span,
+	 * right GND contact, and the populated set inside the map's
+	 * seat. That seat fit is what splits the two rotated maps,
+	 * which share (span 14, VCC T4, GND B4): a signature that
+	 * fits both seats matches nothing.
+	 *
+	 * Exact candidates also need the VCC node on the map's VCC
+	 * contact. Fallback candidates (plan §7: LS parts have no
+	 * diode to VCC, so a missing VCC node must not veto a match)
+	 * instead need the map's NC contacts unpopulated — the
+	 * CD4049/CD4050 map shares (span 16, GND 8) with Standard
+	 * DIP-16, but on a 4049/4050 contacts 13 and 16 are NC
+	 * while a standard part populates both — and the map's own
+	 * VCC contact populated (the VCC pin must at least be
+	 * present on the die; this per-map check replaces the old
+	 * global "contact 16 populated" gate, which a T8-rotated
+	 * part — contact 16 outside its seat — could never pass).
+	 * Either kind matches only when it is unique. */
+	const powermap_t *hit = NULL;
+	int provisional = 0;
+	if (gnd_node) {
+		const powermap_t *exact = NULL, *fb = NULL;
+		int n_exact = 0, n_fb = 0;
+		for (unsigned i = 0; i < NMAPS; i++) {
+			const powermap_t *mp = &MAPS[i];
+			if (mp->span != span || mp->gnd != gnd_node ||
+			    (pop_mask & ~seat_mask(mp->seat, mp->span)))
+				continue;
+			if (mp->vcc == vcc_node) { exact = mp; n_exact++; }
+			if (!(mp->nc & pop_mask) && populated[mp->vcc]) {
+				fb = mp;
+				n_fb++;
+			}
+		}
+		if (vcc_node) {
+			if (n_exact == 1) hit = exact;
+		} else if (n_fb == 1) {
+			hit = fb;
+			provisional = 1;
+		}
+	}
+
 	/* Representative clamp lines (Appendix C: a few, then summary). */
 	for (int i = 0; i < ev_n; i++) {
-		int pr = contact_to_pin(ev[i].r, span);
-		int px = contact_to_pin(ev[i].x, span);
+		int pr = log_pin(hit, ev[i].r, span);
+		int px = log_pin(hit, ev[i].x, span);
 		if (pr < 0 || px < 0) continue;
 		printf("  Return pin %d (%s test): pin %d clamps @ %d.%02d V -> diode to pin %d's rail\r\n",
 		           pr, ev[i].test ? "GND" : "VCC", px,
@@ -1727,25 +1978,27 @@ static void analyze_and_report(void)
 	}
 	if (gnd_node)
 		printf("  %s-rail common node : pin %d  (%d of %d pins clamp to it)\r\n",
-		           "Lower", contact_to_pin(gnd_node, span), gnd_cnt[gnd_node], pop_count - 1);
+		           "Lower", log_pin(hit, gnd_node, span), gnd_cnt[gnd_node], pop_count - 1);
 	else
 		printf("  %s-rail common node : none found  (0 of %d pins clamp to it)\r\n",
 		           "Lower", pop_count - 1);
 	if (vcc_node)
 		printf("  %s-rail common node : pin %d  (%d of %d pins clamp to it)\r\n",
-		           "Upper", contact_to_pin(vcc_node, span), vcc_cnt[vcc_node], pop_count - 1);
+		           "Upper", log_pin(hit, vcc_node, span), vcc_cnt[vcc_node], pop_count - 1);
 	else
 		printf("  %s-rail common node : none found  (0 of %d pins clamp to it)\r\n",
 		           "Upper", pop_count - 1);
 	printf("  Populated contacts     : %d (DIP-%d span)\r\n", pop_count, span);
 
-	/* Empty (NC / unoccupied) contacts inside the span, as DUT pins. */
+	/* Empty (NC / unoccupied) contacts inside the seat, as DUT pins. */
 	{
+		uint16_t scope = hit ? seat_mask(hit->seat, hit->span)
+		                     : seat_mask(SEAT_STD, span);
 		int any = 0;
 		printf("  Empty contacts         : ");
 		for (int c = 1; c <= 16; c++) {
-			if (in_span(c, span) && !populated[c]) {
-				printf(any ? ", pin %d" : "pin %d", contact_to_pin(c, span));
+			if (((scope >> (c - 1)) & 1) && !populated[c]) {
+				printf(any ? ", pin %d" : "pin %d", log_pin(hit, c, span));
 				any = 1;
 			}
 		}
@@ -1759,54 +2012,13 @@ static void analyze_and_report(void)
 	ui_progress(17, 20);
 #endif
 	if (gnd_node)
-		printf("  %s detected on PIN %d\r\n", "GND", contact_to_pin(gnd_node, span));
+		printf("  %s detected on PIN %d\r\n", "GND", log_pin(hit, gnd_node, span));
 	else
 		printf("  GND node: none found\r\n");
 	if (vcc_node)
-		printf("  %s detected on PIN %d\r\n", "VCC", contact_to_pin(vcc_node, span));
+		printf("  %s detected on PIN %d\r\n", "VCC", log_pin(hit, vcc_node, span));
 	else
 		printf("  VCC node: none found (no VCC diode)\r\n");
-
-	const powermap_t *hit = NULL;
-	int provisional = 0;
-	if (gnd_node && vcc_node) {
-		for (unsigned i = 0; i < NMAPS; i++) {
-			if (MAPS[i].span == span && MAPS[i].vcc == vcc_node &&
-			    MAPS[i].gnd == gnd_node) { hit = &MAPS[i]; break; }
-		}
-	}
-	if (!hit && gnd_node && !vcc_node && populated[16]) {
-		/* Plan §7: LS parts have no diode to VCC, so a missing VCC
-		 * node must not veto a match. Fall back to the GND
-		 * signature alone — but only when (span, GND) names
-		 * exactly one map, and only when contact 16 is populated
-		 * (every map's VCC pin must at least be present on the
-		 * die; an unpopulated contact 16 means this is not a
-		 * whole, seated part). An ambiguous GND-only signature
-		 * still matches nothing.
-		 *
-		 * The CD4049/CD4050 map shares (span 16, GND 8) with
-		 * Standard DIP-16, which would make every TTL-type
-		 * DIP-16 part ambiguous here and unmatchable. The maps
-		 * are still separable unpowered: on a 4049/4050 the
-		 * contacts 13 and 16 are NC, while on a standard part
-		 * both are populated (13 is a signal pin, 16 is VCC).
-		 * So a candidate map whose nc contacts are populated
-		 * is contradicted by the census and drops out. */
-		uint16_t pop_mask = 0;
-		for (int c = 1; c <= 16; c++)
-			if (populated[c]) pop_mask |= (uint16_t)(1u << (c - 1));
-		const powermap_t *cand = NULL;
-		int n = 0;
-		for (unsigned i = 0; i < NMAPS; i++) {
-			if (MAPS[i].span == span && MAPS[i].gnd == gnd_node &&
-			    !(MAPS[i].nc & pop_mask)) {
-				cand = &MAPS[i];
-				n++;
-			}
-		}
-		if (n == 1) { hit = cand; provisional = 1; }
-	}
 
 	if (hit) {
 		if (provisional)
@@ -1869,7 +2081,7 @@ int main(void)
 	ui_splash();
 #endif
 
-	int boot_power_ok = 1; /* cleared if the slave's VCC gate
+	int boot_power_ok = 1; /* cleared if the slave's VCC gates
 	                        * cannot be confirmed OFF at boot */
 	printf("\r\n[BOOT] Master ready: CH32V003 @ 48 MHz.\r\n");
 	printf("[BOOT] Slave check ... ");
@@ -1899,24 +2111,26 @@ int main(void)
 	} else {
 		printf("NO RESPONSE (check PC6 wire and slave power).\r\n");
 	}
-	printf("[BOOT] Gates: VCC 16 (slave PC0), GND 8 (PD0), 7 (PC3); all OFF.\r\n");
-	/* Gate sanity at boot, fail closed: note whether the
-	 * slave's VCC gate reports ON, then ALWAYS send ALL_OFF and
-	 * require positive proof — a POLL reply with the VCC bit
-	 * clear. No reply, a short reply, or VCC still on all mean
-	 * the gate's state is unproven, and an unproven gate
-	 * disables scanning entirely: the socket cannot be trusted
-	 * unpowered. */
+	printf("[BOOT] Gates: VCC T1 (slave PC0), T4 (slave PD0), B1 (master PC0); GND B8 (PD0), B7 (PC3), B4 (PC5); all OFF.\r\n");
+	/* Gate sanity at boot, fail closed: note whether either of
+	 * the slave's VCC gates reports ON, then ALWAYS send
+	 * ALL_OFF and require positive proof — a POLL reply with
+	 * both VCC bits clear. No reply, a short reply, or a VCC
+	 * still on all mean the gates' state is unproven, and an
+	 * unproven gate disables scanning entirely: the socket
+	 * cannot be trusted unpowered. (The master's own gates are
+	 * this chip's latches, preloaded OFF in gates_master_init
+	 * before any output mode was enabled.) */
 	{
 		frame_t g;
 		int was_on = bus_cmd(CMD_POLL, NULL, 0, &g) && g.len >= 2 &&
-		             (g.payload[1] & POLL_STATUS_VCC_ON);
+		             (g.payload[1] & (POLL_STATUS_VCC_ON | POLL_STATUS_VCC13_ON));
 		if (was_on)
 			printf("[BOOT] WARNING: slave VCC gate ON at boot - sending ALL_OFF.\r\n");
 		bus_cmd(CMD_ALL_OFF, NULL, 0, NULL);
 		if (!bus_cmd(CMD_POLL, NULL, 0, &g) || g.len < 2 ||
-		    (g.payload[1] & POLL_STATUS_VCC_ON)) {
-			printf("[BOOT] BUS ERR - VCC gate not OFF; scans disabled.\r\n");
+		    (g.payload[1] & (POLL_STATUS_VCC_ON | POLL_STATUS_VCC13_ON))) {
+			printf("[BOOT] BUS ERR - VCC gates not OFF; scans disabled.\r\n");
 			boot_power_ok = 0;
 		}
 	}
