@@ -37,60 +37,37 @@ and a report the master prints over SWIO.
   run in the same powered session, but only for entries whose
   expected INPUT/OUTPUT pin pattern matches the Stage-3
   classification exactly (a special tri-state rule covers the
-  buffers; see below). Entries in this build: the counter
-  cluster **74191 / 74192 / 74193** (split by pin-14's role —
-  clock vs clear — and by count modulus, 10 vs 16, then
-  confirmed by async-load readback and reverse counting) and
-  the common DIP-14 gates **74HC00, 08, 32, 86, 132** (one
-  shared quad 2-input layout — inputs {1,2,4,5,9,10,12,13},
-  outputs {3,6,8,11}, gate 2 on pins 4/5 → 6 — split by truth
-  table; the 00 and the 132 share layout *and* truth table, so
-  they form one twin entry, like the inverters below),
-  **74HC02** (mirrored NOR layout), the hex inverters
-  **74HC04 / 74HC14 / CD40106B** (one layout), and the
-  tri-state buffers **74HC125 / 74HC126** (split by enable
-  polarity, with an EXPECT_Z check that a disabled output
-  really lets go). The result line composes the family from
+  buffers; see below). Entries in this build: the full
+  143-entry library covering 159 part numbers (see
+  `../docs/catalogue-audit.md`) — gates, flip-flops, counters,
+  shift registers, muxes, decoders and display drivers, each
+  entry's steps derived from its manufacturer's datasheet.
+  The result line composes the family from
   Stage 3 (74LS… for a TTL-type verdict; hedged class wording for
   CMOS, which this build cannot split further).
 
-  *Step storage (PK1):* the tables are bit-packed — one shared
-  dictionary of (mask, values) payloads plus a byte stream per
-  entry (tools/library_def.py is the authoring source,
-  tools/gen_library.py the packer; 1,390 B of 10 B/step structs
-  became 397 B of dictionary + streams). tools/sim_stage4.py
-  parses the packed data out of main.c, proves it decodes back
-  to the reference streams step-for-step, and runs its model
-  matrix against the decoded streams.
+  *Step storage (PK3):* every entry is stored as a compact
+  PK3 record in the slave's flash (see Residency below):
+  a form-S record (step pairs packed onto their masks), a
+  form-T record (a fixed-mask combinational entry stored as
+  its truth table), or a form-P record (pair references into
+  a shared 255-pair pool). tools/library_def.py is the
+  authoring source, tools/gen_library.py the packer.
+  tools/sim_stage4.py expands the records from their bytes
+  exactly as the slave does and runs its model matrix against
+  the expanded streams.
 
-  *Residency (Phase 2b):* the whole library no longer fits the
-  master's 16 K, so entries live in one of two places. The
-  master keeps a packed index with no pointers — a table of
-  the unique (in-mask, out-mask) tuples plus one index byte
-  and one flags byte (kind, power map, tri-state) per entry —
-  and the dictionary, streams and strings of the
-  master-resident entries. Which entries are resident is a
-  policy in tools/gen_library.py: the bench entries (193,
-  00/132, 32) always are, and logic gates join them in a fixed
-  priority order — hex inverters, AND, XOR, NOR, then the rest
-  of the gate class — while the master data growth stays
-  within the budget the console build's fit leaves. Today the
-  04/14/40106 inverter union and the 08 make it: 5 resident
-  entries, 116 B of dictionary + 56 B of streams + 62 B of
-  strings, and resident entries never touch the fetch path.
-  Every other entry is a compact PK3 record in the SLAVE's
-  flash (common/library_slave.h): a form-S record (pairs
-  packed onto their masks), a form-T record (a fixed-mask
-  combinational entry stored as its truth table), or a
-  form-P record (pair references into a shared 255-pair
-  pool), indexed by a one-byte length table. At
-  identification time a slave-resident candidate's record is
-  expanded by the slave into the fetch image on the first
-  CMD_FETCH and served from its RAM — step
-  timing never crosses the bus, and a failed fetch just skips
-  the candidate. The sim expands slave records from their
-  bytes exactly as the slave does, so the fetch path is
-  proven with the rest.
+  *Residency:* the whole library lives on the slave. The
+  master keeps only a packed index with no pointers — a table
+  of the unique (in-mask, out-mask) tuples plus one index byte
+  and one flags byte (kind, power map, tri-state) per entry.
+  The residency policy in tools/gen_library.py
+  (`MASTER_KEEP`, empty since the 2027-01-01 fit pass) forces
+  no master-resident entries: at identification time a
+  candidate's PK3 record is expanded by the slave into the
+  fetch image on the first CMD_FETCH and served from its
+  RAM — step timing never crosses the bus, and a failed fetch
+  just skips the candidate.
 
   *Tri-state matching rule:* a disabled tri-state output
   classifies as INPUT at Stage 3, so the 125/126 entries do not

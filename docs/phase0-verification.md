@@ -3,6 +3,16 @@
 Project: Digital Logic IC Tester (PLAN-V3, dual CH32V003). Written 2026-12-31.
 Every value below is a **guaranteed** datasheet figure (min/max over the stated temperature range) unless it is explicitly flagged **TYP-ONLY** or **DERIVED**. Requirements are from PLAN-V3 §2–§4 and PLAN-V2 §2.
 
+> **STATUS (2027-01-01): superseded history.** This pack verifies the
+> PLAN-V3 design (buffered channels, comparator bank, DIP-24), which was
+> **never built** — the tester as built is the Lite-16 (see
+> `../firmware/README.md`). The body below is untouched and is kept as
+> the record of that verification. Three sections remain load-bearing
+> for the as-built design: **§8** (CJ2301/CJ2302 power switches),
+> **§10** (series-resistor channel analysis) and **§5** (the CH32V003
+> VIH correction). Read everything else as history, not as a
+> description of the current hardware.
+
 ## Verdict summary
 
 | # | Item | Verdict |

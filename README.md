@@ -32,7 +32,7 @@ Results appear on a 0.96″ OLED (SSD1306/SSD1315): the part name, function, pow
 - Two **CH32V003F4P6** (16 KB flash, 2 KB RAM each): the master runs the tests and the UI, the slave is a pin executor and a second library store; one half-duplex wire (PC6) links them
 - 16 channels, each one MCU pin → **330 Ω** → socket contact, every contact ADC-readable — the 330 Ω value is proven from datasheet worst-case numbers, not chosen by feel
 - Power reaches the chip through **MOSFET-only VCC/GND routing**, so non-corner power pins are handled
-- The test library is bit-packed (a shared dictionary encoding) and split across both chips: basic gate sequences live on the master, the rest are fetched from the slave over the bus, once per candidate, into RAM
+- The test library is bit-packed and split across both chips: the master keeps a packed index, and every entry is stored as a compact record on the slave, fetched over the bus once per candidate into RAM
 - Every design value is derived from datasheet worst-case figures with the calculations shown (see `docs/`)
 
 ## Status
