@@ -4405,55 +4405,33 @@ def main():
           "naming: CMOS quad NAND composes as the hedged 00/132 twin")
 
     # ---- CD4046B possible-match guard (mirrors main.c) ----
-    # The firmware offers "Possible: CD4046B" on the
-    # classification the hardware actually produces for a
-    # real 4046 (owner's bench part, 2027-01-01): pins
-    # 1/2/4 classify OUTPUT, pins 3/5/9/10/14 INPUT, and
-    # pin 13 — a tri-state output sitting Hi-Z while its
-    # inputs sit equal — classifies INPUT in the fight
-    # probe but is flagged output-like by the release test
-    # (rel_out_mask). The predicate accepts pin 13 as a
-    # fight-verified OUTPUT or as an INPUT carrying that
-    # flag; a plain INPUT there rejects. The R/C timing
-    # pins 6/7/11/12 and the Zener pin 15 are don't-care.
-    # The offer is sound only while no library entry's
-    # declared masks satisfy the same signature — guard
-    # that here as the library grows (an entry declaring
-    # pin 13 as an input is tested with the flag set, the
-    # weakest case), and verify the predicate mirror.
-    SIG_OUT = (1, 2, 4)
+    # The firmware offers "Possible: CD4046B" when a Standard
+    # DIP-16 classification has pins 1/2/4/13 OUTPUT and
+    # 3/5/9/10/14 INPUT; the R/C timing pins 6/7/11/12 and the
+    # Zener pin 15 are don't-care. The offer is sound only
+    # while no library entry's declared masks satisfy the
+    # same stable signature — guard that here as the library
+    # grows, and verify the predicate mirror itself.
+    SIG_OUT = (1, 2, 4, 13)
     SIG_IN = (3, 5, 9, 10, 14)
 
-    def sig4046(in_m, out_m, rel_out_m):
-        if not (all(out_m >> (p - 1) & 1 for p in SIG_OUT)
-                and all(in_m >> (p - 1) & 1 for p in SIG_IN)):
-            return False
-        return bool(out_m >> 12 & 1) or (bool(in_m >> 12 & 1)
-                                         and bool(rel_out_m >> 12 & 1))
+    def sig4046(in_m, out_m):
+        return (all(out_m >> (p - 1) & 1 for p in SIG_OUT)
+                and all(in_m >> (p - 1) & 1 for p in SIG_IN))
 
     for e in LIB:
         if e[2] == 16:
-            rel = (1 << 12) if (e[3] >> 12) & 1 else 0
-            check(not sig4046(e[3], e[4], rel),
+            check(not sig4046(e[3], e[4]),
                   f"4046 signature collides with entry {e[1]}")
-    fp_in = sum(1 << (p - 1) for p in SIG_IN) | (1 << 12)
+    fp_in = sum(1 << (p - 1) for p in SIG_IN)
     fp_out = sum(1 << (p - 1) for p in SIG_OUT)
-    fp_rel = 1 << 12
-    check(sig4046(fp_in, fp_out, fp_rel),
-          "4046 predicate accepts the hardware fingerprint "
-          "(pin 13 INPUT + release flag)")
-    check(sig4046(fp_in & ~(1 << 12), fp_out | (1 << 12), 0),
-          "4046 predicate accepts pin 13 as a fight-verified OUTPUT")
-    check(not sig4046(fp_in, fp_out, 0),
-          "4046 predicate rejects pin 13 as a plain INPUT "
-          "(no release flag)")
-    check(not sig4046(fp_in & ~(1 << 12), fp_out, fp_rel),
-          "4046 predicate rejects pin 13 absent (NC)")
+    check(sig4046(fp_in, fp_out),
+          "4046 predicate accepts its own fingerprint")
     for p in SIG_OUT:
-        check(not sig4046(fp_in, fp_out & ~(1 << (p - 1)), fp_rel),
+        check(not sig4046(fp_in, fp_out & ~(1 << (p - 1))),
               f"4046 predicate rejects missing output pin {p}")
     for p in SIG_IN:
-        check(not sig4046(fp_in & ~(1 << (p - 1)), fp_out, fp_rel),
+        check(not sig4046(fp_in & ~(1 << (p - 1)), fp_out),
               f"4046 predicate rejects missing input pin {p}")
 
     total = "ALL PASS" if failures == 0 else f"{failures} FAILURES"

@@ -692,19 +692,6 @@ static int release_test_mv(int contact)
 #define FAM_MIXED 3
 static int fam_class;
 
-/* Pins the release test found "driven HIGH - output-like"
- * (release reading above RELEASE_LS_MAX_MV) although Stage 3
- * classified them INPUT, as a bit mask over DUT pins (bit
- * pin-1, the PB() convention of the Stage-4 section). Such a
- * pin is an output whose driver follows its inputs or sits
- * Hi-Z under the probe conditions, so the fight probe sees
- * an input while the release test sees the driven node —
- * the CD4046B's pin 13 (PC2 OUT, Hi-Z when its two inputs
- * sit equal) is the case on record. Recorded by
- * stage2_family(), read by the Stage-4 CD4046B predicate;
- * reset per scan beside fam_class. */
-static uint16_t rel_out_mask;
-
 static void stage2_census(const powermap_t *m, int span)
 {
 	/* §7 rail-collapse check FIRST, before the census, so a
@@ -783,10 +770,6 @@ static void stage2_family(const powermap_t *m, int span,
 			band = "TTL-type input";
 		} else if (mv > RELEASE_LS_MAX_MV) {
 			band = "driven HIGH - output-like";
-			/* Not a family vote (the pin is not an
-			 * input at all), but the fact is Stage-4
-			 * evidence: record it in rel_out_mask. */
-			rel_out_mask |= (uint16_t)(1u << (pin - 1));
 		} else {
 			cmos++;
 			band = "CMOS-class input";
@@ -1757,29 +1740,16 @@ static void stage4_identify(const powermap_t *m, int span,
 	if (!pwr_active) return;
 	/* CD4046B possible match. The 4046 has no library entry
 	 * (its PLL function is not testable on this hardware),
-	 * but its classification fingerprint is unique. The
-	 * signature below is the one the hardware actually
-	 * produces (owner's bench CD4046, 2027-01-01 — the
-	 * first predicate demanded pin 13 OUTPUT, a class the
-	 * fight probe never gives it, so the offer never fired):
-	 * on the Standard DIP-16 map, pins 1/2/4 classify
-	 * OUTPUT and pins 3/5/9/10/14 INPUT. Pin 13 (PC2 OUT)
-	 * is a tri-state output that sits Hi-Z while its two
-	 * inputs sit equal — exactly the probe conditions — so
-	 * the fight probe classifies it INPUT in every pass;
-	 * the release test is what exposes it, flagging the
-	 * pin "driven HIGH - output-like" in rel_out_mask.
-	 * Pin 13 therefore accepts either a fight-verified
-	 * OUTPUT or an INPUT carrying that release flag; a
-	 * plain INPUT there (a real input pin) rejects. The
-	 * R/C timing pins 6/7/11/12 read semi-driven and pin
-	 * 15 is a Zener tap, so the match rests ONLY on the
-	 * stable pins above; the sim (sim_stage4) guards the
-	 * uniqueness against every library entry as the
-	 * library grows. */
+	 * but its classification fingerprint is unique: on the
+	 * Standard DIP-16 map, pins 1/2/4/13 classify OUTPUT and
+	 * pins 3/5/9/10/14 INPUT. The R/C timing pins 6/7/11/12
+	 * read semi-driven and pin 15 is a Zener tap, so the
+	 * match rests ONLY on the stable pins above; the sim
+	 * (sim_stage4) guards the uniqueness against every
+	 * library entry as the library grows. */
 	int possible_4046 = 0;
 	if (eligible && !identified && m == &MAPS[0]) {
-		static const uint8_t sig_out[] = { 1, 2, 4 };
+		static const uint8_t sig_out[] = { 1, 2, 4, 13 };
 		static const uint8_t sig_in[]  = { 3, 5, 9, 10, 14 };
 		possible_4046 = 1;
 		for (unsigned i = 0;
@@ -1790,10 +1760,6 @@ static void stage4_identify(const powermap_t *m, int span,
 		     i < sizeof(sig_in) / sizeof(sig_in[0]); i++)
 			if (pin_class[sig_in[i]] != PINCLS_INPUT)
 				possible_4046 = 0;
-		if (pin_class[13] != PINCLS_OUTPUT &&
-		    !(pin_class[13] == PINCLS_INPUT &&
-		      (rel_out_mask & PB(13))))
-			possible_4046 = 0;
 	}
 	if (possible_4046) {
 		printf("[SCAN] Stage 4: Possible: CD4046B (fingerprint only; PLL not testable).\r\n");
@@ -1852,7 +1818,6 @@ static void run_powered_stages(const powermap_t *m, int span)
 	ui_progress(18, 20);
 #endif
 	fam_class = FAM_NONE; /* per-scan state for Stages 3/4 */
-	rel_out_mask = 0;
 	if (!power_on(m)) return; /* the abort path already removed power */
 	stage2_census(m, span);
 	if (pwr_active) {
@@ -1970,24 +1935,7 @@ static void analyze_and_report(void)
 		return;
 	}
 	if (pop_count == 0) {
-		/* Empty socket: a normal scan outcome, and it must
-		 * END like one. This early return predates the OLED
-		 * (initial import): on the console build the line
-		 * below was the whole ending, but the product build
-		 * never drew a result screen for this branch — the
-		 * no-hit branch further down got ui_result() when
-		 * the screens landed, this one was never routed
-		 * through it — so the OLED stayed on the Stage-0
-		 * progress screen forever and the tester looked
-		 * frozen mid-scan (the button loop underneath was
-		 * alive all along). Route it through the same
-		 * no-match ending: the Result line on the console,
-		 * the no-power result screen on the OLED. */
 		printf("[SCAN] No chip detected (empty socket).\r\n");
-		printf("[SCAN] Result: NO MATCH (no power applied).\r\n");
-#ifndef DEBUG
-		ui_result(NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
-#endif
 		return;
 	}
 
