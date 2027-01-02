@@ -2183,14 +2183,18 @@ static void analyze_and_report(void)
 		return;
 	}
 	if (pop_count == 0) {
-		printf("[SCAN] No chip detected (empty socket).\r\n");
+		printf("[SCAN] Result: NO CHIP (socket empty).\r\n");
 #ifndef DEBUG
 		/* End on the result screen like every other no-hit
 		 * ending; returning here without it would leave
 		 * the OLED on the Stage-0 progress screen forever,
-		 * indistinguishable from a freeze. */
+		 * indistinguishable from a freeze. The census saw
+		 * nothing at all, so the screen says exactly
+		 * that — not the generic no-match skeleton. */
 		ui_bar(19);
-		ui_result(NULL, NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
+		ui_result_nopower("NO CHIP INSERTED", "SOCKET EMPTY",
+		                  NULL, NULL,
+		                  "INSERT CHIP", "PRESS BUTTON TO TEST");
 #endif
 		return;
 	}

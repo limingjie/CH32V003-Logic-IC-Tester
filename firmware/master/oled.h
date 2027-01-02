@@ -960,4 +960,32 @@ static void ui_result(const char *name, const char *func_line,
 	ui_draw();
 }
 
+/* ------------------------------------------------------------------ */
+/* No-power endings with something specific to say — the empty        */
+/* socket, a chip present with no power map, and the reseat hints.    */
+/* These verdicts have no classification and no family, so              */
+/* ui_result()'s skeletons do not fit them; the caller supplies the    */
+/* whole text skeleton instead: two header lines (both required),     */
+/* an optional package row (ui_meta_rows with no power pins — none    */
+/* were applied), an optional middle line, and the closing advisory   */
+/* lines (either may be NULL). ui_result()'s own no-power branch      */
+/* stays as the default for a caller with nothing more specific.      */
+
+static void ui_result_nopower(const char *head0, const char *head1,
+                              const char *pkg, const char *mid,
+                              const char *tail0, const char *tail1)
+{
+	ui_clear();
+	ui_set_line(0, head0);
+	ui_set_line(1, head1);
+	int row = 2;
+	if (pkg)
+		row = ui_meta_rows(row, pkg, -1, -1, NULL, 0, 0);
+	if (mid) ui_set_line(row++, mid);
+	if (tail0) ui_set_line(row++, tail0);
+	if (tail1) ui_set_line(row, tail1);
+	ui_result_shown = 1;
+	ui_draw();
+}
+
 #endif /* OLED_H */

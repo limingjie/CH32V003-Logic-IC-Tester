@@ -187,9 +187,11 @@ int main(void)
 	          16, 8, "DIP-16", 16, l, 7, 7);
 	putchar('\n');
 
-	/* No power: unknown map, nothing classified, no family. */
-	printf("== NO MATCH, no power ==\n");
-	ui_result(NULL, NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
+	/* Empty socket: the census populated nothing at all,
+	 * so the no-power ending says so in its own words. */
+	printf("== NO CHIP (empty socket) ==\n");
+	ui_result_nopower("NO CHIP INSERTED", "SOCKET EMPTY", NULL, NULL,
+	                  "INSERT CHIP", "PRESS BUTTON TO TEST");
 	putchar('\n');
 
 	return 0;
