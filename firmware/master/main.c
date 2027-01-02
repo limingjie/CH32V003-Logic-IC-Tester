@@ -66,6 +66,10 @@ int printf(const char *format, ...);
 #endif
 int snprintf(char *buffer, unsigned int buffer_len, const char *format, ...);
 
+/* The master IWDG (defined with the gate code below): fed from
+ * main-flow progress points across the whole file. */
+static void iwdg_feed(void);
+
 /* ------------------------------------------------------------------ */
 /* Bus master: one transaction, <= 3 attempts (plan §5 retry cap).     */
 
@@ -210,6 +214,7 @@ static void discharge_all(void)
 /* One measurement: discharge, R driven, X pulled, settle, ADC-read X. */
 static int measure(int R, int X, int gnd_test)
 {
+	iwdg_feed(); /* per measure: the matrix's progress unit */
 	discharge_all();
 	set_contact(R, gnd_test ? CHMODE_DRIVE1 : CHMODE_DRIVE0);
 	set_contact(X, gnd_test ? CHMODE_PULLDN : CHMODE_PULLUP);
@@ -430,6 +435,63 @@ static void gates_master_init(void)
 	funPinMode(GATE_GND4_PIN, GPIO_CFGLR_OUT_10Mhz_PP);
 }
 
+/* IWDG CTLR key values (CH32V003 reference manual; the vendored
+ * header names only the write-access key, IWDG_WriteAccess_Enable
+ * = 0x5555). */
+#define IWDG_KEY_RELOAD 0xAAAA /* feed: reload the counter */
+#define IWDG_KEY_ENABLE 0xCCCC /* start the watchdog */
+
+/*
+ * Plan §5 layer (b) for the master — the same hardware IWDG the
+ * slave carries, mirrored exactly. The slave's protections
+ * (protocol watchdog, its IWDG) can only drop the SLAVE's gates;
+ * the master's own VCC gate (Q1, contact B1 — the CD4049/4050
+ * map) is beyond their reach, so a master hang with that gate
+ * on had no backstop. This is it: on a hang the IWDG resets the
+ * chip, every pin returns to input, and the gates' 100k pulls
+ * hold all four master gates off.
+ *
+ * Timeout arithmetic (the slave's, unchanged): the IWDG counts
+ * the internal LSI, ≈ 128 kHz nominal; prescaler /64 gives a
+ * 2000 Hz counter clock; reload 1000 gives 0.50 s nominal (a
+ * slow LSI, ~100 kHz, stretches it to ≈ 0.64 s; a fast one only
+ * fires sooner).
+ *
+ * Bring-up order (Claude, review of 3fd5533 — the slave's
+ * lesson): enable the LSI and wait for RCC_LSIRDY BEFORE the
+ * STATR PVU/RVU wait, or on a cold boot the updates never latch
+ * and the wait spins forever. Started once from main(), right
+ * after gates_master_init() has preloaded the gate latches OFF.
+ * Once started, the IWDG cannot be stopped except by reset.
+ *
+ * Feeding is only from main-flow progress points — the idle
+ * button poll (per pass), per Stage-0 measure, per Stage-2
+ * census read, per fight verdict, per release-test pin, per
+ * Stage-4 pulse / step / candidate, and the power_abort retry
+ * loop — never from an interrupt or a timer. Worst computed
+ * feed gap on the powered paths is one fight verdict on a
+ * slave-side pin (6 probes ≈ 18 bus frames ≈ 40 ms healthy; a
+ * dead bus fails the verdict at its first frame, ≈ 36 ms) and
+ * one power_abort iteration (≈ 82 ms) — both far under half
+ * the 0.50 s nominal timeout.
+ */
+static void iwdg_start(void)
+{
+	RCC->RSTSCKR |= RCC_LSION;              /* LSI on ... */
+	while (!(RCC->RSTSCKR & RCC_LSIRDY)) { } /* ... and ready */
+	IWDG->CTLR = IWDG_WriteAccess_Enable; /* unlock PSCR / RLDR */
+	IWDG->PSCR = IWDG_Prescaler_64;
+	IWDG->RLDR = 1000;
+	while (IWDG->STATR & (IWDG_PVU | IWDG_RVU)) { } /* updates latched */
+	IWDG->CTLR = IWDG_KEY_RELOAD;
+	IWDG->CTLR = IWDG_KEY_ENABLE;
+}
+
+static void iwdg_feed(void)
+{
+	IWDG->CTLR = IWDG_KEY_RELOAD;
+}
+
 /* The ONLY writers of the master's gate pins after init. Only
  * the fitted contacts do anything; anything else is a no-op
  * (the servable-map check keeps such contacts out entirely). */
@@ -547,6 +609,8 @@ static void power_abort(const char *tag)
 	uint32_t t0 = bus_now();
 	int confirmed = 0;
 	while ((uint32_t)(bus_now() - t0) < BUS_MS(1000)) {
+		iwdg_feed(); /* the 1 s retry loop must not trip the
+		              * master's own IWDG mid-abort */
 		if (pwr_map && gates_set_vcc(pwr_map, 0)) { confirmed = 1; break; }
 		Delay_Ms(10);
 	}
@@ -732,6 +796,7 @@ static void stage2_census(const powermap_t *m, int span)
 	 * after, and the console build is the tight one (fit pass). */
 	for (int pin = 1; pin <= span; pin++) {
 		int c = pin_to_contact_m(m, pin);
+		iwdg_feed(); /* per census pin read */
 		(void)read_mv(c);
 	}
 	if (bus_fault) {
@@ -763,6 +828,7 @@ static void stage2_family(const powermap_t *m, int span,
 		int c = pin_to_contact_m(m, pin);
 		if (c == m->vcc || c == m->gnd) continue;
 		if (pin_class[pin] != PINCLS_INPUT) continue;
+		iwdg_feed(); /* per release-test pin */
 		int mv = release_test_mv(c);
 		if (mv < 0 || bus_fault) {
 			power_abort("BUS ERR - no slave reply (release test)");
@@ -878,6 +944,7 @@ static int fight_verdict(int contact, int pin,
                          int *med_v0, int *med_v1)
 {
 	(void)pin; /* was read only by the trimmed console line */
+	iwdg_feed(); /* per fight verdict (both Stage-3 passes) */
 	int v0[3], v1[3];
 	int nh = 0, nl = 0;
 	for (int r = 0; r < 3; r++) {
@@ -1457,6 +1524,7 @@ static int s4_read_q(const libentry_t *e)
 static int s4_pulse(int pin, int n)
 {
 	for (int i = 0; i < n; i++) {
+		iwdg_feed(); /* per pulse (PULSE_N and COUNT share this) */
 		int cur = s4_level[pin];
 		if (s4_drive(pin, !cur) < 0) return -1;
 		Delay_Us(10);
@@ -1628,6 +1696,7 @@ static int s4_run_entry(const libentry_t *e)
 		step_t st;
 		p = s4_decode(p, e->dict, &st);
 		if (st.op == OP_END) break;
+		iwdg_feed(); /* per Stage-4 step */
 		int r = s4_exec_step(e, &st, i);
 		if (r <= 0) {
 			s4_release_entry(e);
@@ -1810,6 +1879,7 @@ static void stage4_identify(const powermap_t *m, int span,
 
 	int eligible = 0, identified = 0;
 	for (unsigned i = 0; i < NLIB && pwr_active; i++) {
+		iwdg_feed(); /* per Stage-4 candidate (fetch included) */
 		libentry_t ent;
 		const libentry_t *e = &ent;
 		lib_get(i, &ent);
@@ -2262,6 +2332,8 @@ int main(void)
 	funGpioInitAll(); /* port clocks before any latch preload (§6) */
 	gates_master_init(); /* gate latches OFF before output mode,
 	                      * before the first scan (plan §6) */
+	iwdg_start();        /* master IWDG: backstop for this chip's
+	                      * own gates (see iwdg_start above) */
 	funAnalogInit();
 	/* Plan Rev 6/7: ADC prescaler /8 set explicitly (6 MHz). */
 	RCC->CFGR0 = (RCC->CFGR0 & ~RCC_ADCPRE) | RCC_ADCPRE_DIV8;
@@ -2307,6 +2379,7 @@ int main(void)
 	 * cannot be trusted unpowered. (The master's own gates are
 	 * this chip's latches, preloaded OFF in gates_master_init
 	 * before any output mode was enabled.) */
+	iwdg_feed(); /* boot checks done; the idle loop feeds per pass */
 	{
 		frame_t g;
 		int was_on = bus_cmd(CMD_POLL, NULL, 0, &g) && g.len >= 2 &&
@@ -2333,6 +2406,7 @@ int main(void)
 	                    * after a scan — can never retrigger */
 
 	for (;;) {
+		iwdg_feed(); /* idle poll pass: POLL + delays are ~50 ms */
 		/* POLL at ~20 ms cadence reads the button (the reply
 		 * carries the U2 PC1 bit) and is also the slave's
 		 * watchdog feed (§5). */
