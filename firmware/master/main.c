@@ -1954,6 +1954,13 @@ static void analyze_and_report(void)
 	}
 	if (pop_count == 0) {
 		printf("[SCAN] No chip detected (empty socket).\r\n");
+#ifndef DEBUG
+		/* End on the result screen like every other no-hit
+		 * ending; returning here without it would leave
+		 * the OLED on the Stage-0 progress screen forever,
+		 * indistinguishable from a freeze. */
+		ui_result(NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
+#endif
 		return;
 	}
 
