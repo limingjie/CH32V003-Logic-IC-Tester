@@ -691,6 +691,13 @@ static int release_test_mv(int contact)
 #define FAM_CMOS  2
 #define FAM_MIXED 3
 static int fam_class;
+/* Pins the release test flagged output-like (drove HIGH on
+ * release) although Stage 3 classified them INPUT — recorded
+ * by stage2_family(), consumed by the Stage 4 CD4046B
+ * predicate (its pin 13 is a tri-state output sitting Hi-Z).
+ * Bit (pin - 1) per DUT pin, like PB(). Reset per scan in
+ * run_powered_stages(). */
+static uint16_t rel_out_mask;
 
 static void stage2_census(const powermap_t *m, int span)
 {
@@ -769,6 +776,7 @@ static void stage2_family(const powermap_t *m, int span,
 			ls++;
 			band = "TTL-type input";
 		} else if (mv > RELEASE_LS_MAX_MV) {
+			rel_out_mask |= (uint16_t)(1u << (pin - 1));
 			band = "driven HIGH - output-like";
 		} else {
 			cmos++;
@@ -1741,21 +1749,30 @@ static void stage4_identify(const powermap_t *m, int span,
 	/* CD4046B possible match. The 4046 has no library entry
 	 * (its PLL function is not testable on this hardware),
 	 * but its classification fingerprint is unique: on the
-	 * Standard DIP-16 map, pins 1/2/4/13 classify OUTPUT and
-	 * pins 3/5/9/10/14 INPUT. The R/C timing pins 6/7/11/12
-	 * read semi-driven and pin 15 is a Zener tap, so the
-	 * match rests ONLY on the stable pins above; the sim
-	 * (sim_stage4) guards the uniqueness against every
-	 * library entry as the library grows. */
+	 * Standard DIP-16 map, pins 1/2/4 classify OUTPUT and
+	 * pins 3/5/9/10/14 INPUT. Pin 13 (PC2 out) is a tri-state
+	 * output that sits Hi-Z, so Stage 3 may classify it
+	 * INPUT; it is accepted as an output only when the
+	 * release test flagged it output-like (rel_out_mask),
+	 * or when Stage 3 did classify it OUTPUT. The R/C
+	 * timing pins 6/7/11/12 read semi-driven and pin 15 is
+	 * a Zener tap, so the match rests ONLY on the stable
+	 * pins above; the sim (sim_stage4) guards the
+	 * uniqueness against every library entry as the library
+	 * grows. */
 	int possible_4046 = 0;
 	if (eligible && !identified && m == &MAPS[0]) {
-		static const uint8_t sig_out[] = { 1, 2, 4, 13 };
+		static const uint8_t sig_out[] = { 1, 2, 4 };
 		static const uint8_t sig_in[]  = { 3, 5, 9, 10, 14 };
 		possible_4046 = 1;
 		for (unsigned i = 0;
 		     i < sizeof(sig_out) / sizeof(sig_out[0]); i++)
 			if (pin_class[sig_out[i]] != PINCLS_OUTPUT)
 				possible_4046 = 0;
+		if (pin_class[13] != PINCLS_OUTPUT &&
+		    !(pin_class[13] == PINCLS_INPUT &&
+		      (rel_out_mask & PB(13))))
+			possible_4046 = 0;
 		for (unsigned i = 0;
 		     i < sizeof(sig_in) / sizeof(sig_in[0]); i++)
 			if (pin_class[sig_in[i]] != PINCLS_INPUT)
@@ -1818,6 +1835,7 @@ static void run_powered_stages(const powermap_t *m, int span)
 	ui_progress(18, 20);
 #endif
 	fam_class = FAM_NONE; /* per-scan state for Stages 3/4 */
+	rel_out_mask = 0;
 	if (!power_on(m)) return; /* the abort path already removed power */
 	stage2_census(m, span);
 	if (pwr_active) {

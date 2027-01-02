@@ -4406,27 +4406,41 @@ def main():
 
     # ---- CD4046B possible-match guard (mirrors main.c) ----
     # The firmware offers "Possible: CD4046B" when a Standard
-    # DIP-16 classification has pins 1/2/4/13 OUTPUT and
-    # 3/5/9/10/14 INPUT; the R/C timing pins 6/7/11/12 and the
-    # Zener pin 15 are don't-care. The offer is sound only
-    # while no library entry's declared masks satisfy the
-    # same stable signature — guard that here as the library
-    # grows, and verify the predicate mirror itself.
-    SIG_OUT = (1, 2, 4, 13)
+    # DIP-16 classification has pins 1/2/4 OUTPUT and
+    # 3/5/9/10/14 INPUT. Pin 13 (a tri-state output sitting
+    # Hi-Z) counts as an output when it classifies OUTPUT,
+    # or when it classifies INPUT but the release test
+    # flagged it output-like (rel_m bit 12). The R/C timing
+    # pins 6/7/11/12 and the Zener pin 15 are don't-care.
+    # The offer is sound only while no library entry's
+    # declared masks satisfy the same stable signature —
+    # guard that here as the library grows, and verify the
+    # predicate mirror itself.
+    SIG_OUT = (1, 2, 4)
     SIG_IN = (3, 5, 9, 10, 14)
+    BIT13 = 1 << 12
 
-    def sig4046(in_m, out_m):
-        return (all(out_m >> (p - 1) & 1 for p in SIG_OUT)
-                and all(in_m >> (p - 1) & 1 for p in SIG_IN))
+    def sig4046(in_m, out_m, rel_m=0):
+        if not all(out_m >> (p - 1) & 1 for p in SIG_OUT):
+            return False
+        if not all(in_m >> (p - 1) & 1 for p in SIG_IN):
+            return False
+        if out_m & BIT13:
+            return True
+        return bool(in_m & BIT13 and rel_m & BIT13)
 
     for e in LIB:
         if e[2] == 16:
             check(not sig4046(e[3], e[4]),
                   f"4046 signature collides with entry {e[1]}")
     fp_in = sum(1 << (p - 1) for p in SIG_IN)
-    fp_out = sum(1 << (p - 1) for p in SIG_OUT)
+    fp_out = sum(1 << (p - 1) for p in SIG_OUT) | BIT13
     check(sig4046(fp_in, fp_out),
           "4046 predicate accepts its own fingerprint")
+    check(sig4046(fp_in | BIT13, fp_out & ~BIT13, BIT13),
+          "4046 predicate accepts pin 13 INPUT + release flag")
+    check(not sig4046(fp_in | BIT13, fp_out & ~BIT13),
+          "4046 predicate rejects pin 13 INPUT without release flag")
     for p in SIG_OUT:
         check(not sig4046(fp_in, fp_out & ~(1 << (p - 1))),
               f"4046 predicate rejects missing output pin {p}")
