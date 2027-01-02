@@ -180,6 +180,13 @@ static void bus_poll(void)
 	if (!rx_pending) return;
 	uint32_t t0 = rx_t0;
 	uint8_t b = 0;
+	/* Clear the EXTI flag BEFORE sampling, not in the exit path:
+	 * an edge arriving during sampling (or in the exit path) then
+	 * stays latched and re-fires the ISR at re-arm, instead of
+	 * being wiped by a post-sampling clear, which lost the next
+	 * frame's first byte (retry exhaustion then aborted the scan
+	 * via bus_fault — the intermittent Stage-0 "freeze"). */
+	EXTI->INTFR = (1u << 6);
 	for (int bit = 0; bit < 8; bit++) {
 		uint32_t at = t0 + BUS_BIT_TICKS * (uint32_t)(bit + 1) + BUS_BIT_TICKS / 2;
 		while ((int32_t)(bus_now() - at) < 0) { }
@@ -190,8 +197,17 @@ static void bus_poll(void)
 	rx_pending = 0;
 	uint8_t nh = (uint8_t)((rx_head + 1) % BUS_RING);
 	if (nh != rx_tail) { rx_ring[rx_head] = b; rx_head = nh; }
-	EXTI->INTFR = (1u << 6);
 	EXTI->INTENR |= (1u << 6);
+	/* Re-arm seed: line already low but no start bit latched
+	 * (rx_pending still 0) — a byte is in progress whose edge was
+	 * lost elsewhere; seed the pending state so it is sampled
+	 * rather than dropped. Mirrors the ISR: INTENR stays off
+	 * until the byte is sampled. */
+	if (!rx_pending && !funDigitalRead(BUS_PIN)) {
+		rx_t0 = bus_now();
+		rx_pending = 1;
+		EXTI->INTENR &= ~(1u << 6);
+	}
 }
 
 static inline int bus_rx_avail(void) { return rx_head != rx_tail; }
