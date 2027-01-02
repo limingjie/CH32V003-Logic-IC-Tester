@@ -1981,9 +1981,14 @@ static void stage4_identify(const powermap_t *m, int span,
 	 * a Zener tap, so the match rests ONLY on the stable
 	 * pins above; the sim (sim_stage4) guards the
 	 * uniqueness against every library entry as the library
-	 * grows. */
+	 * grows. There is deliberately no pattern-match
+	 * precondition on the offer: eligibility compares the
+	 * FULL masks, don't-care pins included, and a real 4046
+	 * whose timing pins classify as I/O matches no entry
+	 * exactly — gating on it vetoed the offer on exactly
+	 * the parts it exists for (bench, 2027-01-02). */
 	int possible_4046 = 0;
-	if (eligible && !identified && m == &MAPS[0]) {
+	if (!identified && m == &MAPS[0]) {
 		static const uint8_t sig_out[] = { 1, 2, 4 };
 		static const uint8_t sig_in[]  = { 3, 5, 9, 10, 14 };
 		possible_4046 = 1;

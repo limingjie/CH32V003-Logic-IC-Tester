@@ -4522,6 +4522,31 @@ def main():
     for p in SIG_IN:
         check(not sig4046(fp_in & ~(1 << (p - 1)), fp_out, fp_rel),
               f"4046 predicate rejects missing input pin {p}")
+    # Tonight's bench classification (2027-01-02): the R/C and
+    # Zener pins classified as real I/O — inputs {11,15} extra,
+    # outputs {6,7,12} extra, pin 13 a fight-verified OUTPUT.
+    # Its full masks match no library entry exactly, so the
+    # old `eligible` gate in stage4_identify — which required
+    # some entry to pattern-match the FULL masks, don't-care
+    # pins included — vetoed the offer before the signature
+    # was ever tested ("Stage 4: no candidates."). The gate
+    # is removed; the signature alone decides. Guard both
+    # halves of that here.
+    t_in = sum(1 << (p - 1) for p in (3, 5, 9, 10, 11, 14, 15))
+    t_out = sum(1 << (p - 1) for p in (1, 2, 4, 6, 7, 12, 13))
+    check(sig4046(t_in, t_out, 0),
+          "4046 predicate accepts tonight's classification "
+          "(don't-care pins classified, pin 13 OUTPUT)")
+    check(all(e[3] != t_in or e[4] != t_out for e in LIB
+              if e[2] == 16),
+          "tonight's masks match no entry exactly "
+          "(the removed eligible gate would have vetoed it)")
+    check(not sig4046(t_in & ~(1 << 13), t_out, 0),
+          "4046 predicate rejects tonight's classification "
+          "without input pin 14")
+    check(not sig4046(t_in, t_out & ~(1 << 1), 0),
+          "4046 predicate rejects tonight's classification "
+          "without output pin 2")
 
     total = "ALL PASS" if failures == 0 else f"{failures} FAILURES"
     print(f"\nsim_stage4: {total}")
