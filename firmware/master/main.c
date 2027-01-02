@@ -1931,6 +1931,14 @@ static void stage4_identify(const powermap_t *m, int span,
 		const libentry_t *e = &ent;
 		lib_get(i, &ent);
 #ifndef DEBUG
+		/* Powered-phase OLED writes are bounded by the
+		 * slave's 500 ms protocol watchdog: this loop
+		 * emits no bus frame until a candidate fetches,
+		 * so its progress call relies on ui_progress()'s
+		 * dirty check (oled.h) — the rendered bar (96..98
+		 * of 100) never changes across the loop, so
+		 * nothing is drawn. A per-candidate redraw here
+		 * starved the watchdog and cut VCC mid-scan. */
 		ui_progress(96 + (int)((i * 3u) / NLIB), 100);
 #endif
 		if (&MAPS[e->map_idx] != m) continue;   /* wrong power map */

@@ -403,10 +403,24 @@ static void ui_set_line(int row, const char *text)
 	ui_lines[row][UI_COLS] = 0;
 }
 
+/* Filled-cell count the physical bar page currently shows;
+ * -1 = unknown. ui_progress() redraws the bar page only when
+ * this changes (see ui_progress for the watchdog invariant
+ * behind the dirty check). ui_clear() — the first step of
+ * every wholesale screen change (scan start, result, fault,
+ * splash) — resets it, because the full draw that follows
+ * overwrites the bar page with other content. The bar row's
+ * text (ui_lines[UI_BAR_ROW]) is written only by ui_bar_set(),
+ * so a ui_note()'s full redraw in between cannot desync it:
+ * it re-renders exactly the string ui_bar_set() last set,
+ * whose filled count is the cached one. */
+static int ui_bar_drawn = -1;
+
 static void ui_clear(void)
 {
 	for (int r = 0; r < UI_ROWS; r++) ui_set_line(r, "");
 	ui_draw_on = 0;
+	ui_bar_drawn = -1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -420,7 +434,7 @@ static void ui_clear(void)
 static int ui_result_shown;
 static int ui_notes;
 static int ui_wrap_name(const char *name, int first_row, int max_lines);
-static void ui_bar_set(int done, int total);
+static int ui_bar_set(int done, int total);
 
 static void ui_scan_start(void)
 {
@@ -458,11 +472,15 @@ static void ui_note(const char *text)
 /* forces 100 before the screen switches, so the bar completes        */
 /* exactly at scan end on the fastest and slowest paths alike.        */
 /* ui_progress() rewrites only the bar's page, keeping each update    */
-/* to one 128-byte I2C transfer.                                      */
+/* to one 128-byte I2C transfer — and only when the rendered bar      */
+/* actually changes (the dirty check in ui_progress).                 */
 
 #define UI_BAR_ROW (UI_ROWS - 1)
 
-static void ui_bar_set(int done, int total)
+/* Compose the bar line in ui_lines and return its filled-cell
+ * count — the whole rendered state, so callers can dirty-check
+ * on it. */
+static int ui_bar_set(int done, int total)
 {
 	char line[UI_COLS + 1];
 	int cells = UI_COLS - 2;
@@ -475,13 +493,29 @@ static void ui_bar_set(int done, int total)
 	line[UI_COLS - 1] = ']';
 	line[UI_COLS] = 0;
 	ui_set_line(UI_BAR_ROW, line);
+	return filled;
 }
 
 static void ui_progress(int done, int total)
 {
 	if (ui_result_shown) return;
-	ui_bar_set(done, total);
+	/* Dirty check — a watchdog invariant, not a cosmetic
+	 * optimisation. While the rail is up, the slave cuts VCC
+	 * after 500 ms without a valid bus frame, and one page
+	 * write is ~12 ms of I2C during which no bus frame can
+	 * be sent. A loop that redrew per iteration starved the
+	 * watchdog and killed the rail mid-scan: Stage 4's
+	 * candidate loop (143 candidates, no bus frame until
+	 * the first fetch) redrew 143 times ≈ 1.7 s (bench
+	 * regression, 2027-01-01). Powered-phase progress calls
+	 * must therefore cost I2C time only when the bar's
+	 * filled count changes — across that whole loop the
+	 * value moves 96..98 of 100, one rendered state (18 of
+	 * 19 cells), so it now draws nothing at all. */
+	int filled = ui_bar_set(done, total);
+	if (filled == ui_bar_drawn) return;
 	ui_draw_page(UI_BAR_ROW);
+	ui_bar_drawn = filled;
 }
 
 static void ui_fault(const char *msg)
