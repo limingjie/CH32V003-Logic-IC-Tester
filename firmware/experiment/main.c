@@ -49,6 +49,13 @@
  * discipline (exp_fast_mv): 3-cycle sampling, the sampling
  * capacitor zeroed on the grounded GND contact, and the
  * output read first. The dose sequence is unchanged.
+ *
+ * DOSE V3 (2027-01-02): the v2 ladder still flipped at
+ * dose 0, with a code-verified true analog Hi-Z release —
+ * so the artifact sits in the dose delivery itself (see
+ * the section comment at exp_dose). The dose is now
+ * register-direct and cycle-counted (exp_dose), rungs
+ * 0..128 cycles; the readback stays v2.
  * ==================================================================
  */
 
@@ -1803,10 +1810,30 @@ static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
 /* sampling, capacitor zeroed on the grounded GND contact, the    */
 /* output — a stiff driven node, and the rung's verdict — read    */
 /* first, the pin second as telemetry.                            */
+/*                                                                    */
+/* DOSE V3 (2027-01-02): the v2 ladder STILL flipped at dose 0,   */
+/* with the release code-verified as a true analog Hi-Z — so the  */
+/* artifact is in the dose delivery, not the release or the       */
+/* readback. Two defects compound there: entering pull mode       */
+/* through chan_set()/funPinMode costs ~1 us of register work     */
+/* around the counted delay (at tau ~0.2-0.5 us — C_node is only   */
+/* ~5-10 pF — that is ~2 tau of dose before the count starts),    */
+/* and the pull-mode entry writes OUTDR while the pin is still    */
+/* the reset's strong output, slamming the pad to the dose rail   */
+/* at full strength for the mode-store gap (see exp_dose). The    */
+/* dose is therefore delivered register-direct by exp_dose():     */
+/* precomputed CFGLR values, OUTDR preset while the pin sits in   */
+/* Hi-Z, the count in single SysTick cycles, rungs 0..128. The    */
+/* v2 readback is unchanged.                                      */
 
-#define EXP_DOSE_MAX 2048u /* SysTick cycles (~42.7 us): >= 13x the
-                            * worst modelled flip dose (1.35 tau at
-                            * tau = 2.4 us = 156 cycles) */
+#define EXP_DOSE_MAX 128u /* SysTick cycles (~2.7 us): the ladder
+                           * top rung under register-direct
+                           * dosing. The flip action is expected
+                           * at a fraction of tau (tau ~0.2-0.5 us
+                           * = 10-25 cycles), so the old
+                           * 2048-cycle top rung — sized for the
+                           * chan_set() dose mechanism — would
+                           * sit far past saturation. */
 
 /* The reporting is deliberately terse ([SXD] tag, one line per
  * rung): direction, dose, the pin voltage read back after the
@@ -1846,26 +1873,88 @@ static int exp_fast_mv(int contact)
 	return (int)((uint32_t)v * 5000u / 1023u);
 }
 
+/* Dose v3: register-direct, cycle-counted. Delivers one
+ * rung's weak-pull dose to a master-local channel (idx = the
+ * channel index of the dosed contact; the experiment only
+ * doses master contacts, so the channel is always local).
+ *
+ * Everything that costs time is prepared BEFORE the timed
+ * section: the port pointer and the pin's 4-bit CFGLR field
+ * shift are resolved, and both full config-register values
+ * are precomputed from the register's current contents —
+ * dose_cfg with the field = IN_PUPD, rel_cfg with it =
+ * IN_ANALOG.
+ *
+ * The OUTDR preset needs care, and its ordering is the
+ * second half of the fix. OUTDR is the output data
+ * register: writing it while the pin is an output drives
+ * the pad. The old chan_set() pull-mode entry did exactly
+ * that — it changed OUTDR from the reset drive's level to
+ * the pull direction while the pin was still OUT_PP, so
+ * the pad slammed to the dose rail at FULL strength for
+ * the whole funPinMode read-modify-write that followed;
+ * through 330 ohm into ~10 pF that is a complete charge
+ * in nanoseconds, at every dose including 0, before the
+ * counted dose even began. Here the pin is first released
+ * to analog Hi-Z — the node holds the reset rail on its
+ * own capacitance, the same assumption the §7 release test
+ * samples at ~3 us — and OUTDR is written while the pin
+ * is an input, where it drives nothing and only arms the
+ * pull direction for the IN_PUPD store.
+ *
+ * The timed section itself is two stores and a deadline
+ * wait, nothing else:
+ *     t0 = SysTick->CNT;  port->CFGLR = dose_cfg;
+ *     while ((int32_t)(SysTick->CNT - (t0 + dose)) < 0) ;
+ *     port->CFGLR = rel_cfg;
+ * Estimated overhead: the pull engages with the dose store
+ * (~2-3 cycles after t0 is read) and ends when the release
+ * store lands (~4-6 cycles after the deadline passes: one
+ * poll iteration plus the store), so the delivered dose
+ * is the counted cycles plus roughly +2..+6 cycles of
+ * slop. Dose 0 is engage-and-release back-to-back — the
+ * minimum this mechanism can deliver, on the order of
+ * 5-10 cycles of pull: at tau ~10-25 cycles that is a
+ * fraction of one tau, where the old mechanism's minimum
+ * deliverable dose was ~2 tau. */
+static void exp_dose(int idx, int rising, uint32_t dose)
+{
+	uint8_t pin = CHAN[idx].pin;
+	GPIO_TypeDef *port = GpioOf(pin);
+	uint32_t shift = 4u * (uint32_t)(pin & 0xfu);
+	uint32_t cur = port->CFGLR;
+	uint32_t dose_cfg = (cur & ~(0xfu << shift)) |
+	                    ((uint32_t)GPIO_CNF_IN_PUPD << shift);
+	uint32_t rel_cfg  = (cur & ~(0xfu << shift)) |
+	                    ((uint32_t)GPIO_CNF_IN_ANALOG << shift);
+	/* Release first, then preset OUTDR (see above). */
+	port->CFGLR = rel_cfg;
+	funDigitalWrite(pin, rising ? FUN_HIGH : FUN_LOW);
+	/* --- timed section: two stores and the deadline --- */
+	uint32_t t0 = SysTick->CNT;
+	port->CFGLR = dose_cfg;
+	while ((int32_t)(SysTick->CNT - (t0 + dose)) < 0) { }
+	port->CFGLR = rel_cfg;
+}
+
 static int exp_probe(int c_in, int c_out, int rising,
                      uint32_t dose, int *mv_out, int *out_mv_out)
 {
 	/* Reset to the start rail (strong drive, saturating:
 	 * 330 ohm x 40 pF = 13 ns against a 10 us pulse), dose
-	 * with the weak pull, release, then read back with the
-	 * v2 fast discipline (exp_fast_mv): the OUTPUT first —
-	 * a DUT output is a stiff driven node the ADC cannot
-	 * disturb, and its level is the rung's verdict — and
-	 * the pin second, as telemetry (it has floated a few us
-	 * longer by then; the value is evidence about the node,
-	 * never the verdict). The ladder also wants the raw
-	 * output level, so it is exported alongside the pin's.
-	 * The dose mechanism — reset, pull, timing — is v1's,
-	 * untouched: the readback is the only variable here. */
+	 * with the weak pull — v3: register-direct and
+	 * cycle-counted (exp_dose) — release, then read back
+	 * with the v2 fast discipline (exp_fast_mv): the
+	 * OUTPUT first — a DUT output is a stiff driven node
+	 * the ADC cannot disturb, and its level is the rung's
+	 * verdict — and the pin second, as telemetry (it has
+	 * floated a few us longer by then; the value is
+	 * evidence about the node, never the verdict). The
+	 * ladder also wants the raw output level, so it is
+	 * exported alongside the pin's. */
 	set_contact(c_in, rising ? CHMODE_DRIVE0 : CHMODE_DRIVE1);
 	Delay_Us(10);
-	set_contact(c_in, rising ? CHMODE_PULLUP : CHMODE_PULLDN);
-	if (dose) DelaySysTick(dose);
-	set_contact(c_in, CHMODE_HIZ);
+	exp_dose(chan_index_of_contact(c_in), rising, dose);
 	int out_mv = exp_fast_mv(c_out);
 	int mv = exp_fast_mv(c_in);
 	if (mv_out) *mv_out = mv;
@@ -1875,18 +1964,23 @@ static int exp_probe(int c_in, int c_out, int rising,
 	return rising ? (out_mv < 2500) : (out_mv > 2500);
 }
 
-/* The ladder: fixed doses instead of the search — 0, 128, 512
- * and EXP_DOSE_MAX cycles, the maximum run 3x for stability —
- * one [SXD] line per rung with the raw evidence (pin mV after
- * the release, raw output mV, flip verdict). Dose 0 is the
- * control: reset, no dose, release, read — the pin must sit at
- * the reset rail and the output must NOT flip; if even that
- * rung misbehaves, the fault is in the reset/read path, not in
- * the dose. */
+/* The ladder: fixed doses instead of the search — 0, 8, 16,
+ * 32, 64 and EXP_DOSE_MAX cycles, the maximum run 3x for
+ * stability — one [SXD] line per rung with the raw evidence
+ * (pin mV after the release, raw output mV, flip verdict).
+ * Dose 0 is NOT a true zero: under register-direct dosing
+ * it is engage-and-release back-to-back, the minimum the
+ * mechanism can deliver (~5-10 cycles of pull) — but where
+ * the old mechanism's minimum was ~2 tau, this one is a
+ * fraction of one tau, so the control rung is meaningful
+ * again: the pin must sit near the reset rail and the
+ * output must NOT flip; if even that rung misbehaves, the
+ * fault is in the reset/read path, not in the dose. */
 static void exp_ladder(int c_in, int c_out, int rising)
 {
-	static const uint32_t doses[] = { 0u, 128u, 512u, EXP_DOSE_MAX,
-	                                  EXP_DOSE_MAX, EXP_DOSE_MAX };
+	static const uint32_t doses[] = { 0u, 8u, 16u, 32u, 64u,
+	                                  EXP_DOSE_MAX, EXP_DOSE_MAX,
+	                                  EXP_DOSE_MAX };
 	int rep = 0;
 	for (unsigned i = 0; i < sizeof(doses) / sizeof(doses[0]); i++) {
 		if (power_expired()) {
@@ -2341,7 +2435,7 @@ int main(void)
 	int boot_power_ok = 1; /* cleared if the slave's VCC gates
 	                        * cannot be confirmed OFF at boot */
 	printf("\r\n[BOOT] Master ready.\r\n");
-	printf("[BOOT] DIAGNOSTIC build: [SXD] dose ladder, readback v2 (S7 fast sampling, output first).\r\n");
+	printf("[BOOT] DIAGNOSTIC build: [SXD] dose ladder, dose v3 (register-direct), readback v2 (S7 fast sampling, output first).\r\n");
 	frame_t f;
 	if (!bus_cmd(CMD_PING, NULL, 0, &f) || f.len < 1 ||
 	    f.payload[0] != BUS_ACK)
