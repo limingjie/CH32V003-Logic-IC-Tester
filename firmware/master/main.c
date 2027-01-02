@@ -248,6 +248,13 @@ static void run_scan_matrix(void)
 	ev_n = 0;
 	bus_fault = 0;
 
+#ifndef DEBUG
+	int s0_acc = 0;	/* Stage 0 bar accumulator: += 74 per return
+			 * contact below, >> 4 reproduces R * 74 / 16
+			 * exactly — no divider (RV32EC has none in
+			 * hardware, and the libgcc routine costs
+			 * flash as well as cycles). */
+#endif
 	for (int R = 1; R <= 16 && !bus_fault; R++) {
 		for (int X = 1; X <= 16 && !bus_fault; X++) {
 			if (X == R) continue;
@@ -273,7 +280,8 @@ static void run_scan_matrix(void)
 		 * stages share 75..100 by weight — see the call
 		 * sites). The bar is dirty-checked in oled.h, so
 		 * repeated cell counts cost no redraw. */
-		ui_progress(R * 74 / 16, 100);
+		s0_acc += 74;
+		ui_progress(s0_acc >> 4, 100);
 #endif
 	}
 	all_contacts_hiz();
@@ -969,13 +977,22 @@ static void stage3_classify(const powermap_t *m, int span,
 {
 	*n_in = 0;
 	*n_out = 0;
+#ifndef DEBUG
+	int s3_val = 78, s3_acc = 0;	/* Stage 3 bar (Bresenham):
+					 * acc += 9 per pin, one val++
+					 * per span accumulated — the
+					 * exact 78 + (pin-1)*9/span
+					 * sequence, no divider. */
+#endif
 	for (int pin = 1; pin <= span && pwr_active; pin++) {
 #ifndef DEBUG
 		/* 100-unit bar: Stage 3's ramp is 78 -> 87 across
 		 * the span; the dirty-checked bar redraws only
 		 * when a cell boundary is crossed (~3 draws in
 		 * this pass), each landing between bus frames. */
-		ui_progress(78 + (pin - 1) * 9 / span, 100);
+		ui_progress(s3_val, 100);
+		s3_acc += 9;
+		while (s3_acc >= span) { s3_acc -= span; s3_val++; }
 #endif
 		int c = pin_to_contact_m(m, pin);
 		if (c == m->vcc) {
@@ -1049,6 +1066,18 @@ static void stage3_classify(const powermap_t *m, int span,
 	 * mixed per-pin levels: 47, 156, 266) stay INPUT and are
 	 * still carried by the Stage-4 tri-state rule. */
 	if (pwr_active && *n_in > 0) {
+#ifndef DEBUG
+		int rp_val = 87, rp_acc = 0;	/* Re-probe bar
+						 * (Bresenham over
+						 * t = lvl*span+pin-1:
+						 * acc += 3 per pin, one
+						 * val++ per span — the
+						 * exact 87 + t*6/(2*span)
+						 * sequence (6/(2*span)
+						 * == 3/span), no
+						 * divider. State spans
+						 * both group levels. */
+#endif
 		for (int lvl = 0; lvl <= 1 && pwr_active; lvl++) {
 			int grouped = 0;
 			for (int pin = 1; pin <= span; pin++) {
@@ -1067,8 +1096,9 @@ static void stage3_classify(const powermap_t *m, int span,
 				/* Re-probe ramp: 87 -> <=93 over both
 				 * group levels (same dirty-check
 				 * argument as the first pass). */
-				ui_progress(87 + (lvl * span + pin - 1) * 6
-				            / (2 * span), 100);
+				ui_progress(rp_val, 100);
+				rp_acc += 3;
+				while (rp_acc >= span) { rp_acc -= span; rp_val++; }
 #endif
 				if (pin_class[pin] != PINCLS_INPUT &&
 				    pin_class[pin] != PINCLS_NC)
@@ -1901,10 +1931,19 @@ static void stage4_identify(const powermap_t *m, int span,
 	}
 
 	int eligible = 0, identified = 0;
+#ifndef DEBUG
+	int s4_val = 96, s4_acc = 0;	/* Stage 4 bar (Bresenham):
+					 * acc += 3 per candidate, one
+					 * val++ per NLIB accumulated —
+					 * the exact 96 + (i+1)*3/NLIB
+					 * sequence, no divider. */
+#endif
 	for (unsigned i = 0; i < NLIB && pwr_active; i++) {
 		iwdg_feed(); /* per Stage-4 candidate (fetch included) */
 #ifndef DEBUG
-		ui_progress(96 + (int)((i + 1) * 3 / NLIB), 100);
+		s4_acc += 3;
+		while (s4_acc >= NLIB) { s4_acc -= NLIB; s4_val++; }
+		ui_progress(s4_val, 100);
 #endif
 		libentry_t ent;
 		const libentry_t *e = &ent;
