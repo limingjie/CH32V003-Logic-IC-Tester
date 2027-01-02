@@ -37,7 +37,7 @@ parts whose power positions no seat reaches (74HC76, 74HC75,
   does not serve and were dropped with it (see Exclusions), and
   DIP-8 is no longer excluded (see (e)).
 
-## (a) In the library — 143 entries, 159 part numbers
+## (a) In the library — 143 entries, 182 part numbers
 
 74 series (87 entries): 00/132 (twin), 02, 03/38 (twin), 04/14
 (twin), 05, 08, 09, 10, 20, 21, 27, 30, 32, 33, 42, 47, 48, 73, 74,
@@ -47,7 +47,8 @@ parts whose power positions no seat reaches (74HC76, 74HC75,
 195, 238, 251, 253, 257, 258, 259, 260, 266, 279, 280, 294, 365,
 366, 367, 368, 375, 378, 379, 390, 393, 399, 590, 594, 595, 597,
 40102, 40103, 4075, plus 4049 and 4050 (shared with the CD series,
-below) — 92 numbers.
+below) — 92 numbers (110 counting the 74HC twins of the CD
+entries, folded in by the note below).
 
 CD4000 (54 entries): 4001, 4002, 4008, 4011/4093 (twin), 4012,
 4013, 4014, 4015, 4017, 4019, 4020, 4021, 4022, 4023, 4024, 4025,
@@ -58,7 +59,8 @@ CD4000 (54 entries): 4001, 4002, 4008, 4011/4093 (twin), 4012,
 4584 (hex-inverter union with 04/14), 4556 (twin with 74HC139),
 4063 (folded into the 85 entry), 4076 (folded into the 173 entry),
 40182 (folded into the 182 entry) and 40257 (folded into the 257
-entry) — 65 numbers, 67 with the shared 4049/4050 below.
+entry) — 65 numbers, 67 with the shared 4049/4050 below
+(72 with the five counter folds in the note below).
 
 Shared (2 entries): 4049 and 4050, each covering its CD and HC
 twins (CD4049B + 74HC4049, CD4050B + 74HC4050) on the VCC-pin-1
@@ -67,6 +69,19 @@ map — 4 numbers (2 counted per series above).
 Also covered by existing vectors under a sibling number (no extra
 entry needed, family label approximate): CD4075B (under 4075),
 CD40160–40163 (under 160–163), CD40174/40175 (under 174/175).
+
+**Fold note (naming audit, 2027-01-01):** 23 further part
+numbers are covered by entries already in the library and are
+now named by them. Eighteen CD entries are the same function
+and pinout as their 74HC twins — 4002, 4015, 4017, 4020,
+4022, 4024, 4028, 4040, 4060, 4072, 4078, 4094, 4510, 4511,
+4516, 4518, 4520, 4543 — so each of those entries names both
+series (the 74-series count above goes 92 → 110). Five CD
+numbers fold into 74 entries whose vectors they share
+exactly: CD40192B, CD40193B and CD40194B under 192, 193 and
+194, and CD40102B and CD40103B under 40102 and 40103 (the CD
+count above goes 67 → 72). With the folds, the library
+covers 143 entries / 182 part numbers.
 
 CD4046B is deliberately fingerprint-only (VCO/PLL not
 vector-testable) — counted in (d), not (a).

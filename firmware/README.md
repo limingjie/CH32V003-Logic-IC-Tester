@@ -38,7 +38,7 @@ and a report the master prints over SWIO.
   expected INPUT/OUTPUT pin pattern matches the Stage-3
   classification exactly (a special tri-state rule covers the
   buffers; see below). Entries in this build: the full
-  143-entry library covering 159 part numbers (see
+  143-entry library covering 182 part numbers (see
   `../docs/catalogue-audit.md`) — gates, flip-flops, counters,
   shift registers, muxes, decoders and display drivers, each
   entry's steps derived from its manufacturer's datasheet.
@@ -95,7 +95,7 @@ below); the SWIO console build is the same source with
 `DEBUG=1`.
 
 **Is not:** the tester. The Stage-4 library holds 143 entries
-covering 159 part numbers — catalogue-complete for every map
+covering 182 part numbers — catalogue-complete for every map
 the hardware can serve (see `../docs/catalogue-audit.md`) —
 and all **6** power MOSFETs of the final design are fitted, so
 every map in the table (standard, CD4049/4050, DIP-8, both
@@ -271,12 +271,16 @@ keeps its full names; a fingerprint-only result shows
 (the part's label in its digit-x form — `4X D FLIP-FLOP`,
 `6X INVERTER` — shortened by an OLED-only abbreviation pass
 when it exceeds the line; a counter's confirmed modulus
-rides on the same row, `UP/DOWN COUNTER MOD16`), the
-package alone (`DIP-16` / `DIP-14` / `DIP-8` — the old MAP
-line is gone), a colon-free header with the power pins
-in DUT numbering and the in/out counts (`VCC16 GND8 8IN
-6OUT` — two-digit counts fit as-is, worst case exactly 21
-chars), and the part
+and clock count ride on the same row, `U/D CTR MOD16
+2-CLK`), a `SCHMITT NOT TESTABLE` note row when the
+entry's candidates split on Schmitt and the name takes
+one row (the 00/132 twin, the CD4011/4093 twin, the
+hex-inverter union's LS verdict), a meta row — package
+left, power pins right-aligned in colon form
+(`DIP-16     VCC:16 GND:8`) — and a counts row in X-form
+(`8X INPUTS 4X OUTPUTS`; inputs + outputs ≤ 14 on any
+seat, so the widest pair, `12X INPUTS 2X OUTPUTS`, is
+exactly 21 chars), and the part
 drawn as an IC at the bottom of the screen: pin letters over
 leads into a shell that carries the pin numbers in 3×5
 mini-digit glyphs, the body at the part's real pin count
