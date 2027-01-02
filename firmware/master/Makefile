@@ -9,6 +9,14 @@ CH32FUN:=../../ch32fun
 
 EXTRA_CFLAGS+=-I../common
 
+# Size flags (fit pass): -msave-restore calls the libgcc
+# save/restore routines instead of inlining register saves;
+# -fipa-pta adds interprocedural pointer analysis. NOTE:
+# these change code generation throughout the master —
+# re-bench the bus and the OLED after flashing a build
+# made with them.
+EXTRA_CFLAGS+=-msave-restore -fipa-pta
+
 # One binary (main), one definition selecting the build:
 #   make          OLED product build — OLED code in, console
 #                 printf discarded (the product has no console)

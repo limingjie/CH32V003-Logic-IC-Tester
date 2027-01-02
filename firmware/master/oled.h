@@ -630,11 +630,26 @@ typedef struct {
 	const char *twin_s; /* same-series second number, or NULL */
 } ui_facts_t;
 
+/* Small substring search standing in for the library
+ * strstr: the one call site (ui_replace_all) would
+ * otherwise pull newlib's strstr into the link (~800 B).
+ * Semantics identical to strstr. */
+static const char *ui_strstr(const char *hay, const char *needle)
+{
+	if (!*needle) return hay;
+	for (; *hay; hay++) {
+		const char *h = hay, *nd = needle;
+		while (*h && *nd && *h == *nd) { h++; nd++; }
+		if (!*nd) return hay;
+	}
+	return NULL;
+}
+
 static void ui_replace_all(char *s, const char *from, const char *to)
 {
 	size_t fl = strlen(from), tl = strlen(to);
 	char *p = s;
-	while ((p = strstr(p, from)) != NULL) {
+	while ((p = (char *)ui_strstr(p, from)) != NULL) {
 		memmove(p + tl, p + fl, strlen(p + fl) + 1);
 		memcpy(p, to, tl);
 		p += tl;
