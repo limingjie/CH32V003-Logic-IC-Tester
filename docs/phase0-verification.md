@@ -3,39 +3,6 @@
 Project: Digital Logic IC Tester (PLAN-V3, dual CH32V003). Written 2026-12-31.
 Every value below is a **guaranteed** datasheet figure (min/max over the stated temperature range) unless it is explicitly flagged **TYP-ONLY** or **DERIVED**. Requirements are from PLAN-V3 §2–§4 and PLAN-V2 §2.
 
-> **STATUS — SUPERSEDED DESIGN, KEPT AS THE DATASHEET RECORD.**
-> The design this pack verifies — PLAN-V3, with a 74LVC1T45
-> buffer per pin, an LM339 comparator bank, a TPS2553
-> current-limited rail, a 74HC595 configuration chain and
-> PD7-as-GPIO — **was never built**. Before construction the
-> design was simplified to **Lite-16**, the tester as it
-> actually exists: each channel is one MCU GPIO behind a
-> 330 Ω resistor (no buffers, no comparators — the MCU's own
-> ADC reads every contact), power is routed by six MOSFET
-> gates, and plain TTL is out of scope. Nothing below should
-> be read as a description of the built tester; the current
-> design lives in `hardware/SCHEMATIC-V4-NOTES.md` and
-> `firmware/README.md`.
->
-> Three parts of this pack remain load-bearing for Lite-16
-> and are still cited by it:
-> - **§8 (CJ2301 / CJ2302 power switches)** — those are the
->   fitted gate MOSFETs of the 6-gate design.
-> - **§10 (the series-resistor channel)** — its verdict is
->   "FAIL" only against the V3 requirement set, which
->   included plain-TTL drive; narrowed to LS/CMOS loads —
->   exactly the Lite-16 scope — the same arithmetic is what
->   proves the as-built 330 Ω channel.
-> - **§5's correction of the CH32V003 VIH figure** (2.06 V at
->   5 V, not ≈3.5 V) — a fact about the MCU, independent of
->   the design around it.
->
-> Everything else — the 1T45 verdicts, the comparator bank,
-> the TPS2553 rail, the 595/R-2R chain, the 125/126 buffered
-> channel — is the historical record of the V3 evaluation,
-> preserved because the datasheet work in it is sound and
-> may be wanted again.
-
 ## Verdict summary
 
 | # | Item | Verdict |

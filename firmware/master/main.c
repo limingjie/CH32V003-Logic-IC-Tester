@@ -10,11 +10,10 @@
  * classification, then the §7 family-signature release test on
  * the pins classified INPUT (so outputs cannot vote on the
  * family), powered only after a match the fitted gates can
- * serve. Stage 4 (functional identification against the
- * data-driven library — 143 entries covering 159 part
- * numbers, all of it slave-resident; see the Stage-4 section
- * below) runs last, in the same powered session. See the
- * powered-stages section below for the safety
+ * serve. Stage 4 (functional identification against a
+ * small data-driven library: the 74191/192/193 counter cluster
+ * and the common DIP-14 gates) runs last, in the same powered
+ * session. See the powered-stages section below for the safety
  * shape; the short version is that power_on() is the only way any
  * gate turns on, and it is reachable only from a qualifying match.
  *
@@ -52,8 +51,6 @@ static char ui_name[128]; /* Stage 4's v4 name rows, for the
                            * result screen; empty = fingerprint only */
 static char ui_func[64];  /* Stage 4's v4 function row for the
                            * result screen (see ui_screen_v4) */
-static char ui_snote[22]; /* Stage 4's Schmitt note row, when the
-                           * identified entry carries one */
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -92,77 +89,6 @@ static int bus_cmd(uint8_t cmd, const uint8_t *pay, uint8_t len, frame_t *resp)
 		}
 	}
 	return 0;
-}
-
-/* ------------------------------------------------------------------ */
-/* Master hardware IWDG (plan §5 layer (b)) — the slave's backstop,    */
-/* mirrored. Claude's six-gate review found the gap this closes: Q1    */
-/* (VCC -> contact 1 / B1) is a MASTER gate, so a hung master can      */
-/* hold VCC on the CD4049/4050 map beyond any watchdog's reach —       */
-/* the slave's protocol and hardware watchdogs clear only the          */
-/* slave's own gates, and the 30 s powered cap is software running     */
-/* on the hung chip. (The pre-6-gate comfort — "a hung master          */
-/* leaves only GND on" — died with the 6-gate design: B1 is a VCC      */
-/* contact now.) The IWDG turns a master hang into a reset. At          */
-/* reset the boot preload (gates_master_init: latches OFF before       */
-/* output mode) drops Q1/Q3/Q5/Q6 at once, and the slave's             */
-/* protocol watchdog clears its VCC gates within ~500 ms of the        */
-/* bus going silent, so a mid-session reset removes all power          */
-/* inside that bound, currents limited meanwhile by the 330 ohm        */
-/* channels and F1.                                                    */
-/*                                                                     */
-/* Configuration is the slave's proven one: the LSI is ≈ 128 kHz       */
-/* on the CH32V003, prescaler /64 gives a 2000 Hz counter clock,       */
-/* reload 1000 gives 0.50 s nominal. At the LSI's tolerance            */
-/* extremes a slow LSI (~100 kHz) stretches the timeout to             */
-/* ≈ 0.64 s and a fast one (+25%, ≈ 160 kHz) shortens it to            */
-/* ≈ 0.40 s — the feed audit below is checked against the fast         */
-/* corner, not the nominal. Bring-up order is the slave's lesson       */
-/* (Claude, review of 3fd5533): enable the LSI and wait for             */
-/* RCC_LSIRDY BEFORE the STATR PVU/RVU wait, or a cold boot can        */
-/* hang with the watchdog never started.                               */
-/*                                                                     */
-/* Feeding is from the main control flow only — never an               */
-/* interrupt, never a blind periodic feed — at points that prove       */
-/* real progress: once per idle-loop pass, once per Stage-0            */
-/* measurement, per Stage-2 census read, per Stage-3 verdict in        */
-/* both passes, per family-test pin, per Stage-4 candidate /           */
-/* fetch chunk / step / pulse, and per power_abort retry (the          */
-/* powered session's only long loop). Longest gaps between             */
-/* feeds, from the bus and ADC constants (byte = 10 bit-times at       */
-/* 833 ticks/bit; slave turnaround 300 us): a SETCH round trip         */
-/* ≈ 3.3 ms, a READ ≈ 4.6 ms. Nominal worst cases: one Stage-0         */
-/* measurement ≈ 14 ms; one slave-side fight verdict (6 probes)        */
-/* ≈ 96 ms; one COUNT pulse on slave pins (2 SETCH + 4 READ)           */
-/* ≈ 25 ms — hence the per-pulse feed inside s4_pulse. Patho-          */
-/* logical gaps stay bounded because every bus consumer checks         */
-/* bus_fault and bails to the (feeding) abort path: the worst          */
-/* single step under total bus failure is ≈ 150–300 ms (the             */
-/* boot block, including the console printf's one-time no-host         */
-/* stall), inside the ≈ 400 ms fast-LSI corner. Once started,          */
-/* the IWDG cannot be stopped except by reset.                         */
-
-/* IWDG CTLR key values (CH32V003 reference manual; the vendored
- * header names only the write-access key, IWDG_WriteAccess_Enable
- * = 0x5555). Same values as the slave's. */
-#define IWDG_KEY_RELOAD 0xAAAA /* feed: reload the counter */
-#define IWDG_KEY_ENABLE 0xCCCC /* start the watchdog */
-
-static void iwdg_init(void)
-{
-	RCC->RSTSCKR |= RCC_LSION;              /* LSI on ... */
-	while (!(RCC->RSTSCKR & RCC_LSIRDY)) { } /* ... and ready */
-	IWDG->CTLR = IWDG_WriteAccess_Enable; /* unlock PSCR / RLDR */
-	IWDG->PSCR = IWDG_Prescaler_64;
-	IWDG->RLDR = 1000;
-	while (IWDG->STATR & (IWDG_PVU | IWDG_RVU)) { } /* updates latched */
-	IWDG->CTLR = IWDG_KEY_RELOAD;
-	IWDG->CTLR = IWDG_KEY_ENABLE;
-}
-
-static void iwdg_feed(void)
-{
-	IWDG->CTLR = IWDG_KEY_RELOAD;
 }
 
 /* ------------------------------------------------------------------ */
@@ -282,9 +208,6 @@ static void discharge_all(void)
 /* One measurement: discharge, R driven, X pulled, settle, ADC-read X. */
 static int measure(int R, int X, int gnd_test)
 {
-	iwdg_feed(); /* Stage 0's feed point: one measurement is the
-	              * longest uninterruptible unit of the census
-	              * (≈ 14 ms nominal) */
 	discharge_all();
 	set_contact(R, gnd_test ? CHMODE_DRIVE1 : CHMODE_DRIVE0);
 	set_contact(X, gnd_test ? CHMODE_PULLDN : CHMODE_PULLUP);
@@ -338,11 +261,10 @@ static void run_scan_matrix(void)
 		/* Contacts 9..16 live on the slave: those measurements were
 		 * dispatched over the bus and their data relayed back. */
 #ifndef DEBUG
-		/* Progress (100 units over a whole scan, weighted by
-		 * the stages' real durations — see the allocation
-		 * note at ui_progress in oled.h): Stage 0 owns
-		 * 0..74, advanced once per return contact. */
-		ui_progress((R * 74) / 16, 100);
+		/* Stage 0 is the long stage: one progress-bar unit
+		 * per return contact, plus one per later stage
+		 * boundary — 20 units over the whole scan. */
+		ui_progress(R, 20);
 #endif
 	}
 	all_contacts_hiz();
@@ -623,8 +545,6 @@ static void power_abort(const char *tag)
 	uint32_t t0 = bus_now();
 	int confirmed = 0;
 	while ((uint32_t)(bus_now() - t0) < BUS_MS(1000)) {
-		iwdg_feed(); /* the removal loop is real progress and
-		              * outlasts the IWDG timeout: feed it */
 		if (pwr_map && gates_set_vcc(pwr_map, 0)) { confirmed = 1; break; }
 		Delay_Ms(10);
 	}
@@ -638,7 +558,6 @@ static void power_abort(const char *tag)
 	       tag, confirmed ? "off, confirmed"
 	                      : "unconfirmed - watchdog backstop");
 #ifndef DEBUG
-	ui_progress(100, 100); /* a fault ends the scan: bar complete */
 	ui_fault(tag);
 #endif
 }
@@ -686,6 +605,8 @@ static void power_off(void)
 	}
 	gate_gnd_set(pwr_map->gnd, 0);
 	pwr_active = 0;
+	printf("  Power off: VCC %d OFF, GND %d OFF.\r\n",
+	       pwr_map->vcc, pwr_map->gnd);
 }
 
 /*
@@ -702,10 +623,13 @@ static int power_on(const powermap_t *m)
 	gate_gnd_set(m->gnd, 1); /* GND first, every map (§6) */
 	pwr_active = 1;
 	Delay_Ms(1);             /* §6 settle */
+	printf("  GND %d ON (%s).\r\n", m->gnd, gate_src_gnd(m));
 	if (!gates_set_vcc(m, 1)) {
 		power_abort("BUS ERR - VCC gate unconfirmed at power-on");
 		return 0;
 	}
+	printf("  VCC %d ON (%s) confirmed.\r\n",
+	       m->vcc, gate_src_vcc(m));
 	return 1;
 }
 
@@ -768,19 +692,6 @@ static int release_test_mv(int contact)
 #define FAM_MIXED 3
 static int fam_class;
 
-/* Pins the release test found "driven HIGH - output-like"
- * (release reading above RELEASE_LS_MAX_MV) although Stage 3
- * classified them INPUT, as a bit mask over DUT pins (bit
- * pin-1, the PB() convention of the Stage-4 section). Such a
- * pin is an output whose driver follows its inputs or sits
- * Hi-Z under the probe conditions, so the fight probe sees
- * an input while the release test sees the driven node —
- * the CD4046B's pin 13 (PC2 OUT, Hi-Z when its two inputs
- * sit equal) is the case on record. Recorded by
- * stage2_family(), read by the Stage-4 CD4046B predicate;
- * reset per scan beside fam_class. */
-static uint16_t rel_out_mask;
-
 static void stage2_census(const powermap_t *m, int span)
 {
 	/* §7 rail-collapse check FIRST, before the census, so a
@@ -817,7 +728,6 @@ static void stage2_census(const powermap_t *m, int span)
 	 * after, and the console build is the tight one (fit pass). */
 	for (int pin = 1; pin <= span; pin++) {
 		int c = pin_to_contact_m(m, pin);
-		iwdg_feed();
 		(void)read_mv(c);
 	}
 	if (bus_fault) {
@@ -854,17 +764,19 @@ static void stage2_family(const powermap_t *m, int span,
 			power_abort("BUS ERR - no slave reply (release test)");
 			return;
 		}
+		const char *band;
 		if (mv >= RELEASE_LS_MV && mv <= RELEASE_LS_MAX_MV) {
 			ls++;
+			band = "TTL-type input";
 		} else if (mv > RELEASE_LS_MAX_MV) {
-			/* Not a family vote (the pin is not an
-			 * input at all), but the fact is Stage-4
-			 * evidence: record it in rel_out_mask. */
-			rel_out_mask |= (uint16_t)(1u << (pin - 1));
+			band = "driven HIGH - output-like";
 		} else {
 			cmos++;
+			band = "CMOS-class input";
 		}
-		iwdg_feed(); /* one release test is one progress unit */
+		(void)band; /* read only by the console line below */
+		printf("  PIN %2d : %d.%02d V at ~3 us -> %s\r\n",
+		       pin, mv / 1000, (mv % 1000) / 10, band);
 		if (power_expired()) {
 			printf("  Power limit %d s - power off.\r\n",
 			       PWR_LIMIT_MS / 1000);
@@ -951,10 +863,11 @@ static int med3(int a, int b, int c)
  * capacitor carryover is the known suspect — can no longer
  * flip a pin on its own (the 74HC14 bench miss: one output pin
  * of an otherwise clean run classified INPUT on one probe).
- * Returns 0 on success, -1 on bus fault; the median probe
- * voltages go to *med_v0 / *med_v1 (the per-pin console lines
- * that reported them were trimmed in the flash fit pass; the
- * classification result line carries the outcome).
+ * In the console build, any non-unanimous round set is logged
+ * with its counts, so the next bench run shows whether a miss
+ * was noise (rounds disagree) or systematic (all rounds
+ * wrong). Returns 0 on success, -1 on bus fault; the median
+ * probe voltages go to *med_v0 / *med_v1 for the console line.
  */
 static int fight_verdict(int contact, int pin,
                          int *holds_high, int *holds_low,
@@ -974,9 +887,11 @@ static int fight_verdict(int contact, int pin,
 	*holds_low = nl >= 2;
 	*med_v0 = med3(v0[0], v0[1], v0[2]);
 	*med_v1 = med3(v1[0], v1[1], v1[2]);
-	(void)pin; /* the per-pin console detail lines were
-	            * trimmed for flash (fit pass); the verdicts
-	            * and their medians still reach the callers */
+#ifdef DEBUG
+	if ((nh != 0 && nh != 3) || (nl != 0 && nl != 3))
+		printf("  PIN %2d : rounds disagree H %d/3 L %d/3.\r\n",
+		       pin, nh, nl);
+#endif
 	return 0;
 }
 
@@ -987,19 +902,16 @@ static void stage3_classify(const powermap_t *m, int span,
 	*n_out = 0;
 	for (int pin = 1; pin <= span && pwr_active; pin++) {
 		int c = pin_to_contact_m(m, pin);
-#ifndef DEBUG
-		/* Stage 3 owns units 77..93 of 100: pass 1 advances
-		 * per pin (77..87), the re-probe per verdict
-		 * (87..93) — the old one-unit-for-the-stage step
-		 * was the bar's slowest crawl. */
-		ui_progress(77 + ((pin - 1) * 10) / span, 100);
-#endif
 		if (c == m->vcc) {
 			pin_class[pin] = PINCLS_POWER;
+			printf("  PIN %2d : %s       power switch %s\r\n", pin,
+			       "VCC", gate_ref_vcc(m));
 			continue;
 		}
 		if (c == m->gnd) {
 			pin_class[pin] = PINCLS_POWER;
+			printf("  PIN %2d : %s       power switch %s\r\n", pin,
+			       "GND", gate_ref_gnd(m));
 			continue;
 		}
 		/* The fight verdict (3 rounds, majority, per
@@ -1007,17 +919,20 @@ static void stage3_classify(const powermap_t *m, int span,
 		 * the pull-down is driving HIGH; holding it BELOW
 		 * 0.8 V against the pull-up is driving LOW. */
 		int hh, hl, mv0, mv1;
-		(void)mv0; /* per-pin console detail trimmed (fit pass) */
+		(void)mv0; /* read only by the console lines below */
 		(void)mv1;
 		if (fight_verdict(c, pin, &hh, &hl, &mv0, &mv1) != 0) {
 			power_abort("BUS ERR - no slave reply (classification)");
 			return;
 		}
-		iwdg_feed(); /* one verdict (6 probes, ≈ 96 ms worst on a
-		              * slave pin) is Stage 3's feed unit */
 		if (hh || hl) {
 			(*n_out)++;
 			pin_class[pin] = PINCLS_OUTPUT;
+			printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) vs pull-%s%s\r\n",
+			       pin, hh ? "HIGH" : "LOW",
+			       hh ? mv0 / 1000 : mv1 / 1000,
+			       hh ? (mv0 % 1000) / 10 : (mv1 % 1000) / 10,
+			       hh ? "down" : "up", "");
 			continue;
 		}
 		/* No drive-back on either probe: the pin follows the
@@ -1031,8 +946,10 @@ static void stage3_classify(const powermap_t *m, int span,
 		if (populated[c]) {
 			(*n_in)++;
 			pin_class[pin] = PINCLS_INPUT;
+			printf("  PIN %2d : INPUT     follows pull\r\n", pin);
 		} else {
 			pin_class[pin] = PINCLS_NC;
+			printf("  PIN %2d : NC/TRI-ST, follows pull\r\n", pin);
 		}
 		if (power_expired()) {
 			printf("  Power limit %d s - power off.\r\n",
@@ -1041,9 +958,6 @@ static void stage3_classify(const powermap_t *m, int span,
 			return;
 		}
 	}
-#ifndef DEBUG
-	ui_progress(87, 100); /* pass 1 done; re-probe owns 87..93 */
-#endif
 
 	/* Enable-aware re-probe (tri-state parts): with every other
 	 * pin floating, a tri-state part's outputs can never be
@@ -1066,9 +980,6 @@ static void stage3_classify(const powermap_t *m, int span,
 	 * mixed per-pin levels: 47, 156, 266) stay INPUT and are
 	 * still carried by the Stage-4 tri-state rule. */
 	if (pwr_active && *n_in > 0) {
-#ifndef DEBUG
-		int rp_done = 0; /* re-probe verdicts so far (progress) */
-#endif
 		for (int lvl = 0; lvl <= 1 && pwr_active; lvl++) {
 			int grouped = 0;
 			for (int pin = 1; pin <= span; pin++) {
@@ -1082,7 +993,6 @@ static void stage3_classify(const powermap_t *m, int span,
 				return;
 			}
 			if (!grouped) break;
-			iwdg_feed(); /* the group is driven: progress */
 			for (int pin = 1; pin <= span && pwr_active; pin++) {
 				if (pin_class[pin] != PINCLS_INPUT &&
 				    pin_class[pin] != PINCLS_NC)
@@ -1090,21 +1000,22 @@ static void stage3_classify(const powermap_t *m, int span,
 				int c = pin_to_contact_m(m, pin);
 				int was = pin_class[pin];
 				int hh, hl, mv0, mv1;
-				(void)mv0; /* per-pin console detail trimmed */
+				(void)mv0; /* read only by the console line below */
 				(void)mv1;
 				if (fight_verdict(c, pin, &hh, &hl, &mv0, &mv1) != 0) {
 					power_abort("BUS ERR - no slave reply (classification)");
 					return;
 				}
-				iwdg_feed(); /* re-probe verdict: same feed unit */
-#ifndef DEBUG
-				rp_done++;
-				ui_progress(87 + (rp_done * 6) / (2 * span), 100);
-#endif
 				if (hh || hl) {
 					if (was == PINCLS_INPUT) (*n_in)--;
 					(*n_out)++;
 					pin_class[pin] = PINCLS_OUTPUT;
+					printf("  PIN %2d : OUTPUT    holds %s (%d.%02d V) vs pull-%s%s\r\n",
+					       pin, hh ? "HIGH" : "LOW",
+					       hh ? mv0 / 1000 : mv1 / 1000,
+					       hh ? (mv0 % 1000) / 10 : (mv1 % 1000) / 10,
+					       hh ? "down" : "up",
+					       lvl ? " (re-probe HIGH)" : " (re-probe LOW)");
 				} else if (was == PINCLS_INPUT) {
 					/* Still an input: restore its group
 					 * drive (the probe left it Hi-Z) so
@@ -1248,18 +1159,6 @@ typedef struct {
 	const uint32_t *dict; /* pair dictionary for steps: S4_DICT for
 	                       * master-resident entries, the fetched
 	                       * pair table for slave-resident ones */
-	/* Name facts (S4_NFLG / S4_TSTRS, audited in
-	 * tools/library_def.py): the raw material both name
-	 * composers generate from — see s4_compose_name(). */
-	uint8_t     ls_exists;     /* a TTL (74LS-class) version exists */
-	uint8_t     cmos_exists;   /* a CMOS version exists (0: LS-only) */
-	uint8_t     has_twin_x;    /* a cross-series twin exists */
-	uint8_t     has_twin_s;    /* a same-series second number exists */
-	uint8_t     schmitt_split; /* same-series twin splits on Schmitt */
-	uint8_t     clocks;        /* counters: clock inputs 1/2; else 0 */
-	const char *twin_x;  /* cross-series twin number (74-numbered
-	                      * entries; a CD entry's is its own base) */
-	const char *twin_s;  /* same-series second number, or NULL */
 } libentry_t;
 
 /* The step tables and the library index live in the generated
@@ -1343,41 +1242,6 @@ static const uint8_t S4_FLAGS[] = {
 	0x1A, 0x0A, 0x0A, 0x0A, 0x1A, 0x0A, 0x8A, 0x0A, 0x8A, 0x0A, 0x0A, 0x0A,
 	0x0A, 0x39, 0x39, 0x39, 0x49, 0x49, 0x49, 0x19, 0x59, 0x59, 0xAA,
 };
-/* Name facts: S4_NFLG[i] = ls_exists | cmos_exists<<1
- * | twin_x<<2 | twin_s<<3 | schmitt_split<<4 |
- * clocks<<5, from the audited tables in
- * tools/library_def.py. S4_TSTRS is sparse: in
- * index order, one string per stored twin (twin_x
- * for 74-numbered entries only — a CD entry's
- * twin_x is its own base — then twin_s); a row's
- * NFLG bits say how many strings it contributed. */
-static const uint8_t S4_NFLG[] = {
-	0x47, 0x47, 0x23, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03,
-	0x03, 0x07, 0x07, 0x03, 0x07, 0x03, 0x03, 0x03, 0x06, 0x06, 0x06, 0x03,
-	0x03, 0x06, 0x03, 0x03, 0x03, 0x03, 0x07, 0x07, 0x03, 0x03, 0x03, 0x03,
-	0x03, 0x07, 0x07, 0x03, 0x03, 0x07, 0x07, 0x07, 0x03, 0x03, 0x03, 0x07,
-	0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x1A, 0x02, 0x02, 0x02,
-	0x0A, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x06, 0x02, 0x06,
-	0x06, 0x06, 0x06, 0x02, 0x02, 0x02, 0x02, 0x02, 0x06, 0x06, 0x06, 0x06,
-	0x02, 0x02, 0x02, 0x06, 0x02, 0x0B, 0x03, 0x03, 0x03, 0x03, 0x01, 0x03,
-	0x03, 0x03, 0x07, 0x02, 0x03, 0x03, 0x03, 0x03, 0x01, 0x03, 0x03, 0x03,
-	0x23, 0x03, 0x03, 0x03, 0x03, 0x03, 0x06, 0x06, 0x02, 0x06, 0x06, 0x02,
-	0x06, 0x02, 0x02, 0x06, 0x06, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02,
-	0x02, 0x03, 0x03, 0x03, 0x03, 0x01, 0x03, 0x03, 0x06, 0x06, 0x02,
-};
-static const uint8_t S4_TSTRS[] = {
-	0x34, 0x30, 0x31, 0x39, 0x33, 0x00, 0x34, 0x30, 0x31, 0x39, 0x32, 0x00,
-	0x34, 0x30, 0x31, 0x36, 0x30, 0x00, 0x34, 0x30, 0x31, 0x36, 0x31, 0x00,
-	0x34, 0x30, 0x31, 0x37, 0x35, 0x00, 0x34, 0x30, 0x37, 0x35, 0x00, 0x34,
-	0x30, 0x36, 0x33, 0x00, 0x34, 0x35, 0x35, 0x36, 0x00, 0x34, 0x30, 0x31,
-	0x36, 0x32, 0x00, 0x34, 0x30, 0x31, 0x36, 0x33, 0x00, 0x34, 0x30, 0x31,
-	0x37, 0x34, 0x00, 0x34, 0x30, 0x37, 0x36, 0x00, 0x34, 0x30, 0x31, 0x39,
-	0x34, 0x00, 0x34, 0x30, 0x32, 0x35, 0x37, 0x00, 0x34, 0x30, 0x39, 0x33,
-	0x00, 0x34, 0x30, 0x37, 0x30, 0x00, 0x33, 0x38, 0x00, 0x34, 0x30, 0x31,
-	0x38, 0x32, 0x00, 0x34, 0x30, 0x31, 0x30, 0x32, 0x00, 0x34, 0x30, 0x31,
-	0x30, 0x33, 0x00, 0x34, 0x30, 0x34, 0x39, 0x00, 0x34, 0x30, 0x35, 0x30,
-	0x00,
-};
 static const uint16_t S4_MOFF[] = {
 };
 static const uint32_t S4_QPACK[] = {
@@ -1398,40 +1262,6 @@ static void lib_get(unsigned idx, libentry_t *e)
 		e->kind = (uint8_t)(fl & 0xF);
 		e->map_idx = (uint8_t)((fl >> 4) & 7);
 		e->tristate = (uint8_t)((fl >> 7) & 1);
-	}
-	{
-		uint8_t nf = S4_NFLG[idx];
-		e->ls_exists = (uint8_t)(nf & 1);
-		e->cmos_exists = (uint8_t)((nf >> 1) & 1);
-		e->has_twin_x = (uint8_t)((nf >> 2) & 1);
-		e->has_twin_s = (uint8_t)((nf >> 3) & 1);
-		e->schmitt_split = (uint8_t)((nf >> 4) & 1);
-		e->clocks = (uint8_t)((nf >> 5) & 3);
-	}
-	/* Twin strings (sparse S4_TSTRS): in index order, each
-	 * row contributed its twin_x string (74-numbered rows
-	 * only — a CD row's twin_x is its own base number and
-	 * is never stored) and its twin_s string, as its NFLG
-	 * bits record. Walk to this row's strings. */
-	e->twin_x = NULL;
-	e->twin_s = NULL;
-	{
-		const uint8_t *p = S4_TSTRS;
-		for (unsigned k = 0; k <= idx; k++) {
-			uint8_t nf = S4_NFLG[k];
-			int wx = (nf & 4) &&
-			         ((S4_FLAGS[k] & 0xF) != EK_CD);
-			int ws = (nf & 8) != 0;
-			if (k == idx) {
-				if (wx) e->twin_x = (const char *)p;
-				if (ws) e->twin_s = (const char *)
-					(wx ? p + strlen((const char *)p) + 1
-					    : p);
-				break;
-			}
-			if (wx) p += strlen((const char *)p) + 1;
-			if (ws) p += strlen((const char *)p) + 1;
-		}
 	}
 	e->base = NULL;
 	e->label = NULL;
@@ -1475,7 +1305,6 @@ static int s4_fetch(unsigned idx, libentry_t *e)
 {
 	uint16_t total = 0, got = 0;
 	while (total == 0 || got < total) {
-		iwdg_feed(); /* one fetched chunk is one progress unit */
 		uint8_t req[3];
 		req[0] = (uint8_t)idx;
 		req[1] = (uint8_t)(got & 0xFF);
@@ -1564,11 +1393,6 @@ static int s4_read_q(const libentry_t *e)
 static int s4_pulse(int pin, int n)
 {
 	for (int i = 0; i < n; i++) {
-		iwdg_feed(); /* a pulse on slave pins is ≈ 25 ms of
-		              * bus round trips inside a COUNT step:
-		              * the per-pulse feed is what keeps the
-		              * longest Stage-4 step inside the IWDG
-		              * timeout (see the IWDG section) */
 		int cur = s4_level[pin];
 		if (s4_drive(pin, !cur) < 0) return -1;
 		Delay_Us(10);
@@ -1740,7 +1564,6 @@ static int s4_run_entry(const libentry_t *e)
 		step_t st;
 		p = s4_decode(p, e->dict, &st);
 		if (st.op == OP_END) break;
-		iwdg_feed(); /* one executed step is one progress unit */
 		int r = s4_exec_step(e, &st, i);
 		if (r <= 0) {
 			s4_release_entry(e);
@@ -1770,135 +1593,68 @@ static int s4_pattern_match(const libentry_t *e)
 	return 1;
 }
 
-/* The name generator (Claude's PROPOSED-CHANGES sections
- * 2-5, on the section-8 vehicle): every name is GENERATED
- * from the entry's audited name facts (lib_get unpacks
- * S4_NFLG / S4_TSTRS, authored in tools/library_def.py)
- * plus the Stage-3 family verdict — no name is a stored
- * string. ui_screen_v4() in oled.h builds the OLED rows
- * from the same facts and the same rules. The core idea:
- * a name asserts exactly the candidate set the evidence
- * supports.
- *   - 74X<code>: a 74-series number, family slot open
- *     (the proposal writes the scheme "74x"; the OLED
- *     font's range is 0x20..0x5F and the panel folds
- *     lowercase to the same glyph, so the emitted byte
- *     is 'X' and both surfaces show 74X).
- *   - A candidate set spanning two series names both
- *     (74HC<b>/CD<tx> under CMOS, 74X<b>/CD<tx> when the
- *     family is open).
- *   - A verdict the candidate set cannot satisfy is a
- *     conflict, not a name: TTL-type on a part with no TTL
- *     version gives "<b> (TTL-TYPE?)"; CMOS on an LS-only
- *     part gives "<b> (CMOS?)".
- * No drive measurement plays a part: while a channel
- * drives, its ADC reads the MCU side of the 330 ohm, not
- * the DUT pin, so nothing in this build can confirm HC
- * over CD4000 — a single-number CMOS match stays
- * class-hedged, never a bare 74HC number. */
-#ifdef DEBUG
-static void s4_name_core(const libentry_t *e, char *buf, unsigned n)
-{
-	if (fam_class == FAM_LS) {
-		if (!e->ls_exists) {
-			snprintf(buf, n, "%s (TTL-TYPE?)", e->base);
-			return;
-		}
-		if (e->has_twin_s)
-			snprintf(buf, n, "74LS%s/%s", e->base, e->twin_s);
-		else
-			snprintf(buf, n, "74LS%s", e->base);
-		return;
-	}
-	if (fam_class == FAM_CMOS) {
-		if (!e->cmos_exists) {
-			snprintf(buf, n, "%s (CMOS?)", e->base);
-			return;
-		}
-		if (e->kind == EK_CD) {
-			if (e->has_twin_s)
-				snprintf(buf, n, "CD%s/%s", e->base,
-				         e->twin_s);
-			else if (e->has_twin_x)
-				snprintf(buf, n, "74HC%s/CD%s", e->base,
-				         e->base);
-			else
-				snprintf(buf, n, "CD%sB", e->base);
-		} else if (e->has_twin_x)
-			snprintf(buf, n, "74HC%s/CD%s", e->base,
-			         e->twin_x);
-		else if (e->has_twin_s)
-			snprintf(buf, n, "74HC-class %s/%s", e->base,
-			         e->twin_s);
-		else
-			snprintf(buf, n, "74HC-class %s", e->base);
-		return;
-	}
-	/* Family indeterminate: the 74X scheme. */
-	if (e->kind == EK_CD) {
-		if (e->has_twin_s)
-			snprintf(buf, n, "CD%s/%s", e->base, e->twin_s);
-		else if (e->has_twin_x)
-			snprintf(buf, n, "74X%s/CD%s", e->base, e->base);
-		else
-			snprintf(buf, n, "CD%s", e->base);
-	} else if (e->has_twin_x)
-		snprintf(buf, n, "74X%s/CD%s", e->base, e->twin_x);
-	else if (e->has_twin_s)
-		snprintf(buf, n, "74X%s/%s", e->base, e->twin_s);
-	else
-		snprintf(buf, n, "74X%s", e->base);
-}
-
+/* Compose the honest name: family from Stage 3, the twin caveats
+ * where static vectors cannot split a pair, and class wording
+ * (never a bare 74-number) when the family evidence does not
+ * support one. No drive measurement plays a part here: while a
+ * channel drives, its ADC reads the MCU side of the 330 ohm, not
+ * the DUT pin, so nothing in this build can confirm HC over
+ * CD4000 — a CMOS match is always class-hedged, never a bare
+ * 74HC number. */
 static void s4_compose_name(const libentry_t *e, char *buf, unsigned n)
 {
-	/* The two structural twins keep their prose forms:
-	 * their candidate sets are fixed by kind, and the
-	 * Schmitt caveat is part of the sentence. */
-	if (e->kind == EK_NAND_TWIN) {
+	switch (e->kind) {
+	case EK_COUNTER:
+		if (fam_class == FAM_LS)
+			snprintf(buf, n, "74LS%s", e->base);
+		else if (fam_class == FAM_CMOS)
+			snprintf(buf, n, "74HC-class %s (CMOS; HC not confirmed)", e->base);
+		else
+			snprintf(buf, n, "74-series %s (family indet.)", e->base);
+		break;
+	case EK_NAND_TWIN:
+		/* 00 / 132 share the quad layout and one truth table;
+		 * only the 132's Schmitt inputs differ, and nothing
+		 * available to this build separates them — the twin
+		 * verdict, exactly as for 04 / 14 below. */
 		if (fam_class == FAM_LS)
 			snprintf(buf, n, "74LS00 / 74LS132 (Schmitt split not available)");
 		else if (fam_class == FAM_CMOS)
 			snprintf(buf, n, "74HC-class 00 / 132 (NAND; Schmitt split not available)");
 		else
-			snprintf(buf, n, "74X00 / 74X132 (Schmitt split not available)");
-		return;
-	}
-	if (e->kind == EK_INV) {
+			snprintf(buf, n, "quad NAND (family indet.)");
+		break;
+	case EK_INV:
+		/* 04 / 14 / 40106 share this layout and one truth table,
+		 * and nothing available to this build separates them:
+		 * the release test sees only "CMOS", and no drive
+		 * measurement can classify (the ADC reads the MCU
+		 * side of the 330 ohm while driving). The full
+		 * union is listed. */
 		if (fam_class == FAM_LS)
-			snprintf(buf, n, "74LS04 / 74LS14 (Schmitt split not available)");
+			snprintf(buf, n, "74LS04 / 74LS14 (Schmitt split n/a)");
 		else if (fam_class == FAM_CMOS)
 			snprintf(buf, n, "hex inverter, CMOS (74HC04 / 74HC14 / CD40106 / CD4069 / CD4584)");
 		else
-			snprintf(buf, n, "hex inverter, 74X04 / 74X14 / CD40106 / CD4069 / CD4584 (family indet.)");
-		return;
-	}
-	{
-		char core[48];
-		s4_name_core(e, core, sizeof(core));
+			snprintf(buf, n, "hex inverter (family indet.)");
+		break;
+	case EK_CD:
+		if (fam_class == FAM_CMOS) {
+			snprintf(buf, n, "CD%sB (%s)", e->base, e->label);
+			break;
+		}
+		/* a TTL-type match on a CD-only layout has no real
+		 * part; fall through to the generic wording */
+	default: /* numbered gates and buffers */
 		if (fam_class == FAM_LS)
-			/* LS names and the TTL conflict stand alone */
-			snprintf(buf, n, "%s", core);
-		else if (fam_class == FAM_CMOS) {
-			if (!e->cmos_exists)
-				snprintf(buf, n, "%s", core); /* conflict */
-			else if (e->kind == EK_COUNTER && e->has_twin_x)
-				snprintf(buf, n, "%s", core); /* pair names both */
-			else if (e->kind == EK_COUNTER)
-				snprintf(buf, n, "%s (CMOS; HC not confirmed)",
-				         core);
-			else
-				snprintf(buf, n, "%s (%s)", core, e->label);
-		} else
-			snprintf(buf, n, "%s (family indet.)", core);
+			snprintf(buf, n, "74LS%s", e->base);
+		else if (fam_class == FAM_CMOS)
+			snprintf(buf, n, "74HC-class %s (%s)", e->base, e->label);
+		else
+			snprintf(buf, n, "%s (family indet.)", e->label);
+		break;
 	}
 }
-#endif /* DEBUG: the console name generator lives only in the
-        * console build. In the product build the composed name's
-        * only readers are printf calls, which compile away, and
-        * the OLED rows are generated independently by
-        * ui_screen_v4() from the same facts — so the generator
-        * itself is compiled out there too. */
 
 static void stage4_identify(const powermap_t *m, int span,
                             const uint8_t *pin_class)
@@ -1906,15 +1662,11 @@ static void stage4_identify(const powermap_t *m, int span,
 	printf("[SCAN] Stage 4: functional identification\r\n");
 #ifndef DEBUG
 	ui_note("STAGE 4: FUNCTIONAL ID");
-	/* Stage 4 owns units 96..100, advanced per candidate
-	 * below and completed at the end of the stage — the old
-	 * code granted the final unit at stage ENTRY, so the
-	 * bar sat full through all of Stage 4. */
+	ui_progress(20, 20);
 #endif
 #ifndef DEBUG
 	ui_name[0] = 0;
 	ui_func[0] = 0;
-	ui_snote[0] = 0;
 #endif
 	s4_map = m;
 	s4_cls_in = 0;
@@ -1926,21 +1678,9 @@ static void stage4_identify(const powermap_t *m, int span,
 
 	int eligible = 0, identified = 0;
 	for (unsigned i = 0; i < NLIB && pwr_active; i++) {
-		iwdg_feed(); /* one candidate examined is progress */
 		libentry_t ent;
 		const libentry_t *e = &ent;
 		lib_get(i, &ent);
-#ifndef DEBUG
-		/* Powered-phase OLED writes are bounded by the
-		 * slave's 500 ms protocol watchdog: this loop
-		 * emits no bus frame until a candidate fetches,
-		 * so its progress call relies on ui_progress()'s
-		 * dirty check (oled.h) — the rendered bar (96..98
-		 * of 100) never changes across the loop, so
-		 * nothing is drawn. A per-candidate redraw here
-		 * starved the watchdog and cut VCC mid-scan. */
-		ui_progress(96 + (int)((i * 3u) / NLIB), 100);
-#endif
 		if (&MAPS[e->map_idx] != m) continue;   /* wrong power map */
 		if (!s4_pattern_match(e)) continue;     /* wrong pin pattern:
 		                                         * not one pin driven */
@@ -1949,6 +1689,7 @@ static void stage4_identify(const powermap_t *m, int span,
 			printf("  Candidate %u: fetch failed.\r\n", i);
 			continue;
 		}
+		printf("  Candidate: %s...\r\n", e->label);
 		int r = s4_run_entry(e);
 		if (bus_fault) {
 			power_abort("BUS ERR - no slave reply (Stage 4)");
@@ -1968,38 +1709,23 @@ static void stage4_identify(const powermap_t *m, int span,
 				               "BUS ERR - VCC lost in Stage 4; ID discarded");
 				return;
 			}
-#ifdef DEBUG
 			char name[128];
 			s4_compose_name(e, name, sizeof(name));
-#endif
 #ifndef DEBUG
 			/* Result screen v4: ui_screen_v4 builds the
-			 * OLED name rows and the function row from
-			 * the same name facts and rules as the
-			 * console name above (the generator of
-			 * PROPOSED-CHANGES sections 2-7), the
+			 * OLED name rows (family + IC code only; a
+			 * mixed candidate set combines on one line,
+			 * the hex-inverter union's two aside)
+			 * and the function row from the entry, the
 			 * family verdict and the confirmed modulus.
-			 * s4_modulus was reset at the start of the
-			 * winning s4_run_entry(), so it holds
-			 * exactly this entry's confirmed modulus,
-			 * or 0 if it recorded none. */
-			{
-				ui_facts_t fcts;
-				fcts.ls_exists = e->ls_exists;
-				fcts.cmos_exists = e->cmos_exists;
-				fcts.has_twin_x = e->has_twin_x;
-				fcts.has_twin_s = e->has_twin_s;
-				fcts.schmitt_split = e->schmitt_split;
-				fcts.clocks = e->clocks;
-				fcts.twin_x = e->twin_x;
-				fcts.twin_s = e->twin_s;
-				ui_screen_v4(e->kind, e->base, e->label,
-				             fam_class, s4_modulus,
-				             &fcts, ui_name,
-				             sizeof(ui_name), ui_func,
-				             sizeof(ui_func), ui_snote,
-				             sizeof(ui_snote));
-			}
+			 * The console name above (and its sim mirror)
+			 * is untouched. s4_modulus was reset at the
+			 * start of the winning s4_run_entry(), so it
+			 * holds exactly this entry's confirmed
+			 * modulus, or 0 if it recorded none. */
+			ui_screen_v4(e->kind, e->base, e->label, fam_class,
+			             s4_modulus, ui_name, sizeof(ui_name),
+			             ui_func, sizeof(ui_func));
 #endif
 			if (e->kind == EK_COUNTER && s4_modulus)
 				printf("  Identified: %s (COUNT modulus %d confirmed).\r\n",
@@ -2009,33 +1735,21 @@ static void stage4_identify(const powermap_t *m, int span,
 			identified = 1;
 			break;
 		}
+		printf("    -> no match.\r\n");
 	}
 	if (!pwr_active) return;
 	/* CD4046B possible match. The 4046 has no library entry
 	 * (its PLL function is not testable on this hardware),
-	 * but its classification fingerprint is unique. The
-	 * signature below is the one the hardware actually
-	 * produces (owner's bench CD4046, 2027-01-01 — the
-	 * first predicate demanded pin 13 OUTPUT, a class the
-	 * fight probe never gives it, so the offer never fired):
-	 * on the Standard DIP-16 map, pins 1/2/4 classify
-	 * OUTPUT and pins 3/5/9/10/14 INPUT. Pin 13 (PC2 OUT)
-	 * is a tri-state output that sits Hi-Z while its two
-	 * inputs sit equal — exactly the probe conditions — so
-	 * the fight probe classifies it INPUT in every pass;
-	 * the release test is what exposes it, flagging the
-	 * pin "driven HIGH - output-like" in rel_out_mask.
-	 * Pin 13 therefore accepts either a fight-verified
-	 * OUTPUT or an INPUT carrying that release flag; a
-	 * plain INPUT there (a real input pin) rejects. The
-	 * R/C timing pins 6/7/11/12 read semi-driven and pin
-	 * 15 is a Zener tap, so the match rests ONLY on the
-	 * stable pins above; the sim (sim_stage4) guards the
-	 * uniqueness against every library entry as the
-	 * library grows. */
+	 * but its classification fingerprint is unique: on the
+	 * Standard DIP-16 map, pins 1/2/4/13 classify OUTPUT and
+	 * pins 3/5/9/10/14 INPUT. The R/C timing pins 6/7/11/12
+	 * read semi-driven and pin 15 is a Zener tap, so the
+	 * match rests ONLY on the stable pins above; the sim
+	 * (sim_stage4) guards the uniqueness against every
+	 * library entry as the library grows. */
 	int possible_4046 = 0;
 	if (eligible && !identified && m == &MAPS[0]) {
-		static const uint8_t sig_out[] = { 1, 2, 4 };
+		static const uint8_t sig_out[] = { 1, 2, 4, 13 };
 		static const uint8_t sig_in[]  = { 3, 5, 9, 10, 14 };
 		possible_4046 = 1;
 		for (unsigned i = 0;
@@ -2046,10 +1760,6 @@ static void stage4_identify(const powermap_t *m, int span,
 		     i < sizeof(sig_in) / sizeof(sig_in[0]); i++)
 			if (pin_class[sig_in[i]] != PINCLS_INPUT)
 				possible_4046 = 0;
-		if (pin_class[13] != PINCLS_OUTPUT &&
-		    !(pin_class[13] == PINCLS_INPUT &&
-		      (rel_out_mask & PB(13))))
-			possible_4046 = 0;
 	}
 	if (possible_4046) {
 		printf("[SCAN] Stage 4: Possible: CD4046B (fingerprint only; PLL not testable).\r\n");
@@ -2065,9 +1775,6 @@ static void stage4_identify(const powermap_t *m, int span,
 		printf("[SCAN] Stage 4: no candidates.\r\n");
 	else if (!identified)
 		printf("[SCAN] Stage 4: no match.\r\n");
-#ifndef DEBUG
-	ui_progress(100, 100); /* Stage 4 done: bar complete */
-#endif
 }
 
 #ifndef DEBUG
@@ -2108,10 +1815,9 @@ static void run_powered_stages(const powermap_t *m, int span)
 	printf("[SCAN] Stage 2: power up (GND first, then VCC)\r\n");
 #ifndef DEBUG
 	ui_note("STAGE 2: POWER ON");
-	ui_progress(77, 100);
+	ui_progress(18, 20);
 #endif
 	fam_class = FAM_NONE; /* per-scan state for Stages 3/4 */
-	rel_out_mask = 0;
 	if (!power_on(m)) return; /* the abort path already removed power */
 	stage2_census(m, span);
 	if (pwr_active) {
@@ -2120,16 +1826,9 @@ static void run_powered_stages(const powermap_t *m, int span)
 		printf("[SCAN] Stage 3: pin classification (fight probe)\r\n");
 #ifndef DEBUG
 		ui_note("STAGE 3: PIN CLASS");
-		/* No boundary unit here any more: Stage 3 advances
-		 * the bar per verdict inside stage3_classify
-		 * (77..93) — one unit for the whole stage was the
-		 * old bar's slowest step. */
+		ui_progress(19, 20);
 #endif
 		stage3_classify(m, span, &n_in, &n_out, pin_class);
-#ifndef DEBUG
-		ui_progress(93, 100); /* Stage 3 done (no-op if a fault
-		                       * screen already completed the bar) */
-#endif
 		/* No loaded-drive measurement here: it was removed.
 		 * While a channel drives against a DUT output, the
 		 * channel ADC reads the MCU side of the 330 ohm, not
@@ -2142,9 +1841,6 @@ static void run_powered_stages(const powermap_t *m, int span)
 			 * just classified INPUT, so the DUT's own outputs
 			 * cannot vote on the family (see stage2_family). */
 			stage2_family(m, span, pin_class);
-#ifndef DEBUG
-			ui_progress(95, 100); /* family verdict done */
-#endif
 		}
 		if (pwr_active) {
 			/* Re-confirm the VCC gate before believing any of
@@ -2160,9 +1856,6 @@ static void run_powered_stages(const powermap_t *m, int span)
 				/* Stage 4 in the same powered session, gated
 				 * by the re-confirmed rail like everything
 				 * else above. */
-#ifndef DEBUG
-				ui_progress(96, 100); /* rail re-confirmed */
-#endif
 				stage4_identify(m, span, pin_class);
 				if (pwr_active) {
 					printf("[SCAN] Result: %d inputs, %d outputs, power map \"%s\".\r\n",
@@ -2178,7 +1871,6 @@ static void run_powered_stages(const powermap_t *m, int span)
 						 * fingerprint line. */
 						ui_result(ui_name[0] ? ui_name : NULL,
 						          ui_name[0] ? ui_func : NULL,
-						          ui_name[0] ? ui_snote : NULL,
 						          fam_class == FAM_LS ? "TTL-TYPE" :
 						          fam_class == FAM_CMOS ? "CMOS" :
 						          fam_class == FAM_MIXED ? "MIXED" : "UNKNOWN",
@@ -2243,25 +1935,7 @@ static void analyze_and_report(void)
 		return;
 	}
 	if (pop_count == 0) {
-		/* Empty socket: a normal scan outcome, and it must
-		 * END like one. This early return predates the OLED
-		 * (initial import): on the console build the line
-		 * below was the whole ending, but the product build
-		 * never drew a result screen for this branch — the
-		 * no-hit branch further down got ui_result() when
-		 * the screens landed, this one was never routed
-		 * through it — so the OLED stayed on the Stage-0
-		 * progress screen forever and the tester looked
-		 * frozen mid-scan (the button loop underneath was
-		 * alive all along). Route it through the same
-		 * no-match ending: the Result line on the console,
-		 * the no-power result screen on the OLED. */
 		printf("[SCAN] No chip detected (empty socket).\r\n");
-		printf("[SCAN] Result: NO MATCH (no power applied).\r\n");
-#ifndef DEBUG
-		ui_progress(100, 100); /* scan over: bar complete */
-		ui_result(NULL, NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
-#endif
 		return;
 	}
 
@@ -2368,7 +2042,7 @@ static void analyze_and_report(void)
 	printf("[SCAN] Stage 1: power map match\r\n");
 #ifndef DEBUG
 	ui_note("STAGE 1: MAP MATCH");
-	ui_progress(75, 100);
+	ui_progress(17, 20);
 #endif
 	if (gnd_node)
 		printf("  %s detected on PIN %d\r\n", "GND", log_pin(hit, gnd_node, span));
@@ -2398,8 +2072,7 @@ static void analyze_and_report(void)
 		}
 		printf("[SCAN] Result: NO MATCH (no power applied).\r\n");
 #ifndef DEBUG
-		ui_progress(100, 100); /* scan over: bar complete */
-		ui_result(NULL, NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
+		ui_result(NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
 #endif
 	}
 }
@@ -2430,11 +2103,6 @@ int main(void)
 	funAnalogInit();
 	/* Plan Rev 6/7: ADC prescaler /8 set explicitly (6 MHz). */
 	RCC->CFGR0 = (RCC->CFGR0 & ~RCC_ADCPRE) | RCC_ADCPRE_DIV8;
-
-	iwdg_init(); /* plan §5 layer (b): hardware watchdog on,
-	              * ≈ 500 ms nominal — started only after the
-	              * gate latches were preloaded OFF above, so a
-	              * watchdog reset always lands on safe gates */
 
 	chan_all_hiz();
 	for (int i = 0; i < NCHAN; i++) shadow_remote[i] = CHMODE_HIZ;
@@ -2495,8 +2163,6 @@ int main(void)
 	 * are safe; a scan runs when the button says so. */
 	if (boot_power_ok)
 		printf("[SCAN] Ready.\r\n");
-	iwdg_feed(); /* the boot block above is the audit's bounded
-	              * gap (≈ 300 ms worst, see the IWDG section) */
 
 	int btn_armed = 0; /* set once the button has been seen
 	                    * released; a scan needs a fresh
@@ -2505,8 +2171,6 @@ int main(void)
 	                    * after a scan — can never retrigger */
 
 	for (;;) {
-		iwdg_feed(); /* once per pass: a live idle loop is the
-		              * progress the watchdog exists to see */
 		/* POLL at ~20 ms cadence reads the button (the reply
 		 * carries the U2 PC1 bit) and is also the slave's
 		 * watchdog feed (§5). */

@@ -107,8 +107,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from library_def import ENTRIES  # noqa: E402
-from library_def import (LS_EXISTS, LS_ONLY, TWIN_X, TWIN_S,  # noqa: E402
-                         SCHMITT_SPLIT, COUNTER_CLOCKS)
 
 # Residency policy (fit pass, 2027-01-01): NOTHING is master-
 # resident. The gate-residency squeeze (MASTER_KEEP + the pass-2
@@ -688,36 +686,6 @@ def main():
     qpacks = [qpack_of(e[6]) for e, res in zip(P, PRES) if res]
     moff = [entry_stream_off[i] for i, res in enumerate(PRES) if res]
 
-    # ---- name facts (PROPOSED-CHANGES sections 2-8) ------------
-    # Per emitted row, parallel to S4_FLAGS: S4_NFLG packs the
-    # audited name facts from library_def.py (bit0 LS version
-    # exists, bit1 CMOS version exists, bit2 cross-series twin,
-    # bit3 same-series twin, bit4 Schmitt-split twin, bits 5-6
-    # counter clock count). S4_TSTRS is sparse: in index order
-    # it holds only the twin strings a composer cannot derive —
-    # twin_x for 74-numbered entries (a CD entry's cross-series
-    # twin is its own number in 74HC, so the composer uses the
-    # base) and twin_s where one exists; each row's NFLG bits
-    # say how many strings it contributed. lib_get() unpacks
-    # both into the working entry; the name composers generate
-    # every name from these facts, never from hand-edited rows.
-    nflg = []
-    tstrs = bytearray()
-    for e in P:
-        base = e[1]
-        tx = TWIN_X.get(base, "")
-        ts = TWIN_S.get(base, "")
-        nflg.append((1 if base in LS_EXISTS else 0)
-                    | (0 if base in LS_ONLY else 2)
-                    | (4 if tx else 0)
-                    | (8 if ts else 0)
-                    | (16 if base in SCHMITT_SPLIT else 0)
-                    | (COUNTER_CLOCKS.get(base, 0) << 5))
-        if tx and e[0] != "CD":
-            tstrs += tx.encode() + b"\0"
-        if ts:
-            tstrs += ts.encode() + b"\0"
-
     # ---- emit main.c block ---------------------------------------
     L = []
     L.append("/* ==== GENERATED LIBRARY DATA — do not edit by hand.")
@@ -755,20 +723,6 @@ def main():
     L.append("};")
     L.append("static const uint8_t S4_FLAGS[] = {")
     L.append(hexs(bytes(flags)))
-    L.append("};")
-    L.append("/* Name facts: S4_NFLG[i] = ls_exists | cmos_exists<<1")
-    L.append(" * | twin_x<<2 | twin_s<<3 | schmitt_split<<4 |")
-    L.append(" * clocks<<5, from the audited tables in")
-    L.append(" * tools/library_def.py. S4_TSTRS is sparse: in")
-    L.append(" * index order, one string per stored twin (twin_x")
-    L.append(" * for 74-numbered entries only — a CD entry's")
-    L.append(" * twin_x is its own base — then twin_s); a row's")
-    L.append(" * NFLG bits say how many strings it contributed. */")
-    L.append("static const uint8_t S4_NFLG[] = {")
-    L.append(hexs(bytes(nflg)))
-    L.append("};")
-    L.append("static const uint8_t S4_TSTRS[] = {")
-    L.append(hexs(bytes(tstrs)))
     L.append("};")
     L.append("static const uint16_t S4_MOFF[] = {")
     for i in range(0, len(moff), 8):
@@ -830,8 +784,7 @@ def main():
           f"streams {len(blob)} B, strings {len(strs)} B, "
           f"tuples {len(tups)} = {4 * len(tups)} B + tidx {len(tidx)} B "
           f"+ flags {len(flags)} B + moff {2 * len(moff)} B "
-          f"+ qpack {4 * len(qpacks)} B + name facts {len(nflg)} B "
-          f"+ twin strings {len(tstrs)} B")
+          f"+ qpack {4 * len(qpacks)} B")
     print(f"slave: records {len(records)} B + lengths "
           f"{len(slave_len)} B")
     print(f"rewrote library block in {main_c}")

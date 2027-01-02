@@ -31,29 +31,23 @@ and a report the master prints over SWIO.
   **no automatic scan**: after the boot
   checks the master idles, and a scan runs only when the button
   is pressed.
-- **Stage 4 (powered): functional identification.** A
-  data-driven library (in the spirit of FIRMWARE-PLAN §8)
+- **Stage 4 (powered, NEW): functional identification.** A
+  small data-driven library (in the spirit of FIRMWARE-PLAN §8)
   of step tables — SET / PULSE_N / EXPECT / EXPECT_Z / COUNT —
   run in the same powered session, but only for entries whose
   expected INPUT/OUTPUT pin pattern matches the Stage-3
   classification exactly (a special tri-state rule covers the
-  buffers; see below). The library is complete for every map
-  the hardware can serve: **143 entries covering 159 part
-  numbers** across 74HC, 74LS and CD4000 — gates, flip-flops,
-  latches, counters, shift registers, muxes, decoders and
-  display drivers (tools/library_def.py is the authoring
-  source; `../docs/catalogue-audit.md` is the census). Its
-  founding subset shows the shapes: the counter cluster
-  **74191 / 74192 / 74193** (split by pin-14's role —
+  buffers; see below). Entries in this build: the counter
+  cluster **74191 / 74192 / 74193** (split by pin-14's role —
   clock vs clear — and by count modulus, 10 vs 16, then
-  confirmed by async-load readback and reverse counting); the
-  common DIP-14 gates **74HC00, 08, 32, 86, 132** (one
+  confirmed by async-load readback and reverse counting) and
+  the common DIP-14 gates **74HC00, 08, 32, 86, 132** (one
   shared quad 2-input layout — inputs {1,2,4,5,9,10,12,13},
   outputs {3,6,8,11}, gate 2 on pins 4/5 → 6 — split by truth
   table; the 00 and the 132 share layout *and* truth table, so
-  they form one twin entry, like the inverters below);
-  **74HC02** (mirrored NOR layout); the hex inverters
-  **74HC04 / 74HC14 / CD40106B** (one layout); and the
+  they form one twin entry, like the inverters below),
+  **74HC02** (mirrored NOR layout), the hex inverters
+  **74HC04 / 74HC14 / CD40106B** (one layout), and the
   tri-state buffers **74HC125 / 74HC126** (split by enable
   polarity, with an EXPECT_Z check that a disabled output
   really lets go). The result line composes the family from
@@ -64,26 +58,33 @@ and a report the master prints over SWIO.
   dictionary of (mask, values) payloads plus a byte stream per
   entry (tools/library_def.py is the authoring source,
   tools/gen_library.py the packer; 1,390 B of 10 B/step structs
-  became 397 B of dictionary + streams in the founding
-  library). tools/sim_stage4.py parses the packed records out
-  of common/library_slave.h, proves each expands back to the
-  reference image step-for-step, and runs its model matrix
-  against the expanded images.
+  became 397 B of dictionary + streams). tools/sim_stage4.py
+  parses the packed data out of main.c, proves it decodes back
+  to the reference streams step-for-step, and runs its model
+  matrix against the decoded streams.
 
-  *Residency:* the whole library lives on the slave. An
-  earlier split kept five bench entries master-resident; the
-  console build's 16 K fit reversed it (2027-01-01 fit pass),
-  so **no entry is master-resident now**. The master keeps a
-  packed index with no pointers — a table of the unique
-  (in-mask, out-mask) tuples plus one index byte and one
-  flags byte (kind, power map, tri-state) per entry — and
-  every candidate is a compact PK3 record in the SLAVE's
+  *Residency (Phase 2b):* the whole library no longer fits the
+  master's 16 K, so entries live in one of two places. The
+  master keeps a packed index with no pointers — a table of
+  the unique (in-mask, out-mask) tuples plus one index byte
+  and one flags byte (kind, power map, tri-state) per entry —
+  and the dictionary, streams and strings of the
+  master-resident entries. Which entries are resident is a
+  policy in tools/gen_library.py: the bench entries (193,
+  00/132, 32) always are, and logic gates join them in a fixed
+  priority order — hex inverters, AND, XOR, NOR, then the rest
+  of the gate class — while the master data growth stays
+  within the budget the console build's fit leaves. Today the
+  04/14/40106 inverter union and the 08 make it: 5 resident
+  entries, 116 B of dictionary + 56 B of streams + 62 B of
+  strings, and resident entries never touch the fetch path.
+  Every other entry is a compact PK3 record in the SLAVE's
   flash (common/library_slave.h): a form-S record (pairs
   packed onto their masks), a form-T record (a fixed-mask
   combinational entry stored as its truth table), or a
   form-P record (pair references into a shared 255-pair
   pool), indexed by a one-byte length table. At
-  identification time a candidate's record is
+  identification time a slave-resident candidate's record is
   expanded by the slave into the fetch image on the first
   CMD_FETCH and served from its RAM — step
   timing never crosses the bus, and a failed fetch just skips
@@ -124,15 +125,14 @@ every map in the table (standard, CD4049/4050, DIP-8, both
 rotated seats) is powered, not just matched. The servable-map
 refusal remains in the code for any future map whose contacts
 have no gates. Thresholds are the plan's
-figures, unchanged through the bench passes — they were
-validated as-is.
+figures; the Phase-1 bench pass may calibrate them.
 
 **Honest limits of Stage 4:** static vectors cannot split
 Schmitt from non-Schmitt twins on a shared layout, and no
 measurement in this build can split HC from CD4000 (while a
 channel drives, its ADC reads the MCU side of the 330 Ω, not
 the DUT pin, so a loaded drive reading cannot classify) — so a CMOS hex inverter is reported as
-"hex inverter, CMOS (74HC04 / 74HC14 / CD40106 / CD4069 / CD4584)", the full
+"hex inverter, CMOS (74HC04 / 74HC14 / CD40106)", the full
 union, never as one bare number. (The 74HC00 and 74HC132 are
 exactly such a pair: one shared layout, one truth table, only
 the 132's Schmitt inputs differ — so a quad NAND is reported
@@ -216,18 +216,10 @@ the master's VCC gate and three GND gates are local.
   main-loop pass; if the slave firmware itself hangs with a
   VCC gate on — the hole the protocol watchdog cannot cover —
   the IWDG resets it and the gates' pull-ups drop the gates.
-- **Master hardware IWDG — implemented** (Claude's six-gate
-  review). The 6-gate design put a VCC gate on the master
-  (Q1, contact 1 / B1, for the CD4049/4050 map), which killed
-  the old argument that a hung master leaves only GND on: a
-  hung master could have held B1's VCC beyond every slave
-  watchdog's reach. The master now runs the same IWDG
-  configuration as the slave, started after its gate latches
-  are preloaded OFF, and fed only at points that prove real
-  progress (idle-loop passes, Stage-0 measurements, Stage-3
-  verdicts, Stage-4 steps/pulses, the power-abort retry).
-  A master reset drops its own gates via the boot preload;
-  the slave's watchdogs clear the rest within ≈ 500 ms.
+  The master carries no IWDG in this build: a hung master leaves
+  only GND on, a safe state once the slave's protections drop
+  VCC, and its long Stage-0 scan makes loop feeding invasive —
+  so the master IWDG remains a full-design item.
 
 ## Wiring
 
@@ -284,9 +276,9 @@ linked), and the plan's screens on an SSD1306/SSD1315 128×64
 module wired to U1 PC1 (SDA) / PC2 (SCL) — the plan's pins,
 unused by the bench rig, so there is no conflict. The build is
 **bench-proven** (2027-01-01: works as well as the debug
-console). Screens: a lean boot splash (title, the three
-families on one line, `INSERT CHIP` / `PRESS BUTTON TO
-TEST`), a stage-progress screen with
+console). Screens: a boot splash that lists what the tester
+can test (families, DIP-14/16, the library size — no wiring
+details), a stage-progress screen with
 a progress bar on the bottom row (it advances once per return
 contact through the Stage 0 census and once per later stage
 boundary — Stage 0 no longer looks frozen), a fault screen,
@@ -302,17 +294,12 @@ keeps its full names; a fingerprint-only result shows
 (the part's label in its digit-x form — `4X D FLIP-FLOP`,
 `6X INVERTER` — shortened by an OLED-only abbreviation pass
 when it exceeds the line; a counter's confirmed modulus
-rides on the same row, `UP/DOWN COUNTER MOD16`), a
-Schmitt note row (`SCHMITT NOT TESTABLE`) for the entries
-whose candidates split on Schmitt input type and whose name
-takes one row (the 00/132 and CD4011/4093 twins, the
-hex-inverter union under an LS verdict), the package and
-power pins sharing one row — package at the left, the power
-group right-aligned in colon form (`DIP-16` … `VCC:16
-GND:8`, exactly 21 chars at the widest; the old MAP line is
-gone), a counts row spelled out in the same digit-x form
-(`8X INPUTS 4X OUTPUTS`; inputs + outputs ≤ 14 on any seat,
-so the row is bounded at exactly 21 chars), and the part
+rides on the same row, `UP/DOWN COUNTER MOD16`), the
+package alone (`DIP-16` / `DIP-14` / `DIP-8` — the old MAP
+line is gone), a colon-free header with the power pins
+in DUT numbering and the in/out counts (`VCC16 GND8 8IN
+6OUT` — two-digit counts fit as-is, worst case exactly 21
+chars), and the part
 drawn as an IC at the bottom of the screen: pin letters over
 leads into a shell that carries the pin numbers in 3×5
 mini-digit glyphs, the body at the part's real pin count
@@ -321,9 +308,7 @@ V = VCC, G = GND, I = input, O = output, X = NC. Driver and
 UI live in `master/oled.h`; the layout can be exercised on
 the host with `tools/mock_result.c` (compile it with any C
 compiler and run it — it prints the result screens as text,
-the drawing as ASCII art), and `tools/audit_screens.py`
-asserts the CONTENT of every entry's screen (all 143 ×
-every family verdict) against the real composer.
+the drawing as ASCII art).
 
 ## Flash — one chip at a time
 
@@ -362,44 +347,51 @@ minichlink -T        # terminal-only mode; -T must be the last argument
 ```
 
 A standard-map part (this example is the reference 74HC132)
-now runs through the powered stages (values are the bench
-part's; lines the firmware prints verbatim):
+now runs through the powered stages:
 
 ```
-[BOOT] Master ready.
-PING -> ACK
-[BOOT] Slave POLL: btn 0, status 0x00.
-[SCAN] Ready.
+[BOOT] Master ready: CH32V003 @ 48 MHz.
+[BOOT] Slave check ... PING -> ACK
+[BOOT] Slave ready.
+[BOOT] Slave status via POLL: channels safe, button released.
+[BOOT] Gates: VCC T1 (slave PC0), T4 (slave PD0), B1 (master PC0); GND B8 (PD0), B7 (PC3), B4 (PC5); all OFF.
+[SCAN] Ready - press the button to start a scan.
 
-[SCAN] Button pressed - identifying.
-[SCAN] Stage 0: unpowered census
-  ... (representative clamp lines only; the full counts
-       dump appears on NO MATCH, below)
-  Lower-rail common node : pin 7  (13 of 13 pins)
-  Upper-rail common node : pin 14  (13 of 13 pins)
+[SCAN] Button pressed - starting identification.
+[SCAN] Stage 0: unpowered census (pairwise diode scan)
+  ... (one line per return contact; only the true rail contacts score;
+       contacts 9-16 are measured via the slave and marked as such)
+  Lower-rail common node : pin 7   (13 of 13 pins clamp to it)
+  Upper-rail common node : pin 14  (13 of 13 pins clamp to it)
   Populated contacts     : 14 (DIP-14 span)
   Empty contacts         : none
 [SCAN] Stage 1: power map match
   GND detected on PIN 7
   VCC detected on PIN 14
-  Map = "Standard DIP-14" - exact match.
-[SCAN] Stage 2: power up (GND first, then VCC)
-  GND 7 ON (U1 PC3).
-  VCC 16 ON (Q9 (U2 PC0)) confirmed.
-  Rail: VCC 5.01 V, GND 0.01 V.
-[SCAN] Stage 3: pin classification (fight probe)
-  PIN  1 : INPUT     follows pull
-  PIN  7 : GND       power switch Q5 (U1 PC3)
-  PIN 14 : VCC       power switch Q9 (U2 PC0)
+  Map = "Standard DIP-14" - exact match, no conflicts.
+[SCAN] Stage 2: applying power (GND first, then VCC)
+  GND contact 7 ON (master PC3).
+  VCC contact 16 ON (slave PC0) - confirmed.
+  Delivered rail: VCC contact reads 5.01 V, GND contact reads 0.01 V.
+  Pin voltages (powered, all channels Hi-Z):
+  PIN  1 : 0.02 V
   ...
-  PIN  1 : 0.04 V at ~3 us -> CMOS-class input
+  PIN 14 : 5.01 V
+[SCAN] Stage 3: pin classification (fight probe, powered)
+  PIN  1 : INPUT     follows pull, no drive-back
+  PIN  7 : GND       power switch Q5 (master PC3)
+  PIN 14 : VCC       power switch Q9 (slave PC0)
   ...
-  Family: CMOS class (74HC/CD4000).
+  Release test (INPUT pins only): LOW 10 us, sample ~3 us, threshold 0.50 V.
+  PIN  1 : 0.04 V at ~3 us -> leakage only - CMOS-class input
+  ...
+  Family: CMOS class - 74HC/CD4000 (cannot split).
 [SCAN] Stage 4: functional identification
   Candidate: NAND (00/132)...
   Identified: 74HC-class 00 / 132 (NAND; Schmitt split not available).
 [SCAN] Result: 8 inputs, 4 outputs, power map "Standard DIP-14".
-  Power off: VCC 16 OFF, GND 7 OFF.
+  Power off: VCC 16 OFF (confirmed), GND 7 OFF.
+[SCAN] ends at Stage 4 (all 6 power gates fitted).
 ```
 
 Every map in the current table is servable, so the refusal
@@ -408,7 +400,7 @@ map whose contacts have no gates — such a match is refused,
 never powered:
 
 ```
-[SCAN] Stage 2: SKIPPED - "<name>" not servable.
+[SCAN] Stage 2: SKIPPED - map "<name>" : VCC contact <n>, GND <n> (fitted: VCC T1/T4/B1, GND B8/B7/B4).
 [SCAN] No power applied.
 ```
 
@@ -423,12 +415,13 @@ An empty socket reports "No chip detected".
   Schmitt split not available).` A genuine 74HC00 lands on the
   same twin verdict — the two cannot be split by vectors.
 - **74HC32** (genuine): the same shared quad layout with an OR
-  truth table → `Identified: 74HC-class 32 (4X OR gates).`
-- **CD4017**: entered like everything else on its map →
-  `Identified: CD4017B (decade counter).`
+  truth table → `Identified: 74HC-class 32 (OR).`
+- **CD4017**: its pin pattern (3 inputs / 11 outputs) matches no
+  library entry → "functional ID is not available for this pin
+  pattern in this build"; the Stage 0–3 fingerprint stands.
 - **The fake "74LS191"**: Stages 0–3 fingerprint it as a CMOS
-  counter on the 191/192/193 pattern and Stage 4 names it —
-  bench-proven: `Identified: 74HC-class 193 (CMOS; HC not confirmed) (COUNT modulus 16 confirmed).`
+  counter on the 191/192/193 pattern; Stage 4 is expected to
+  name it — most likely `Identified: 74HC-class 193 (CMOS; HC not confirmed) (COUNT modulus 16 confirmed).`
 
 ## Detection-logic simulation
 
@@ -448,13 +441,11 @@ python3 tools/sim_detection.py   # 12/12 cases pass
 
 The Stage-4 engine (pattern matcher, step executor, name
 composer) is mirrored in `tools/sim_stage4.py` against
-pin-level models written from the datasheets, across the
-whole library (143 models at the completion pass, plus
-targeted cases: a static-output non-counter on the counter
-pattern, the buffers with their outputs classified INPUT and
-as OUTPUT, and the CD4046B possible-match guard). Each model
-must be identified as exactly its own entry and rejected by
-all others:
+pin-level models written from the datasheets — the three
+counters, a static-output non-counter on the counter pattern,
+all the gate parts, and both buffers (with their outputs
+classified INPUT and as OUTPUT). Each model must be identified
+as exactly its own entry and rejected by all others:
 
 ```
 python3 tools/sim_stage4.py   # all assertions pass
@@ -472,24 +463,12 @@ common/bus.h         §5 bus protocol: frames, CRC-8, soft-UART on PC6;
 common/pinmap.h      channel tables (SLAVE_BUILD selects the half)
 common/channels.h    channel mode application + ADC/level reads
                      + the §7 release test (chan_release_test)
-common/library_slave.h
-                     GENERATED PK3 slave library (all 143 entries)
 master/main.c        scan, analysis, power sequencing, Stages 2/3
                      (classification, family),
-                     Stage 4 functional ID (engine + index),
+                     Stage 4 functional ID (engine + library),
                      report via SWIO printf (relays the slave)
-master/oled.h        OLED driver + all product-build screens
 slave/slave.c        pin executor + button + VCC gates (PC0/PD0)
                      + 500 ms protocol watchdog + hardware IWDG
-                     + PK3 record expansion for CMD_FETCH
-tools/library_def.py the library's authoring source (143 entries)
-tools/gen_library.py packer: library_def.py -> main.c index +
-                     common/library_slave.h (asserts every record
-                     expands to its reference image)
 tools/sim_detection.py
 tools/sim_stage4.py
-tools/mock_result.c  host mock-ups of the result screens
-tools/audit_screens.py
-                     content audit of every result screen
-                     (143 entries x every family verdict)
 ```

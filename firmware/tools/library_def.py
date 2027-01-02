@@ -271,7 +271,7 @@ ENTRIES = [
          EXP(M(3,6,8,11), M(6,8,11)),
      ]),
     # 08
-    ("AND08", "08", "4X AND gates", 1,
+    ("AND08", "08", "AND", 1,
      M(1,2,4,5,9,10,12,13), M(3,6,8,11), None, False, [
          SET(M(1,2,4,5,9,10,12,13), M(5,9,12,13)),
          EXP(M(3,6,8,11), M(11)),
@@ -283,7 +283,7 @@ ENTRIES = [
          EXP(M(3,6,8,11), M(3)),
      ]),
     # 32
-    ("OR32", "32", "4X OR gates", 1,
+    ("OR32", "32", "OR", 1,
      M(1,2,4,5,9,10,12,13), M(3,6,8,11), None, False, [
          SET(M(1,2,4,5,9,10,12,13), M(5,9,12,13)),
          EXP(M(3,6,8,11), M(6,8,11)),
@@ -295,7 +295,7 @@ ENTRIES = [
          EXP(M(3,6,8,11), M(3,8,11)),
      ]),
     # 86
-    ("XOR86", "86", "4X XOR gates", 1,
+    ("XOR86", "86", "XOR", 1,
      M(1,2,4,5,9,10,12,13), M(3,6,8,11), None, False, [
          SET(M(1,2,4,5,9,10,12,13), M(5,9,12,13)),
          EXP(M(3,6,8,11), M(6,8)),
@@ -307,7 +307,7 @@ ENTRIES = [
          EXP(M(3,6,8,11), M(8,11)),
      ]),
     # 02
-    ("NOR02", "02", "4X NOR gates", 1,
+    ("NOR02", "02", "NOR", 1,
      M(2,3,5,6,8,9,11,12), M(1,4,10,13), None, False, [
          SET(M(2,3,5,6,8,9,11,12), M(6,8,11,12)),
          EXP(M(1,4,10,13), M(1)),
@@ -366,7 +366,7 @@ ENTRIES = [
     # 138 — 3-to-8 decoder, outputs active LOW (TI SCLS107G).
     # in: A1 B2 C3 /G2A4 /G2B5 G1-6; out /Y7-7 /Y6-9 /Y5-10
     # /Y4-11 /Y3-12 /Y2-13 /Y1-14 /Y0-15.
-    ("PART", "138", "3-to-8 dec, act-L", 0,
+    ("PART", "138", "3-to-8 decoder", 0,
      M(1,2,3,4,5,6), M(7,9,10,11,12,13,14,15), None, False, [
          SET(M(1,2,3,4,5,6), M(4,5)),
          EXP(M(7,9,10,11,12,13,14,15), M(7,9,10,11,12,13,14,15)),
@@ -622,7 +622,7 @@ ENTRIES = [
     # Q8-14 Q10-15. Pins 9/10 are the oscillator outputs: with an
     # external clock on 11 they read 11 and NOT 11. Counter clocks
     # on the FALLING edge of pin 11; RESET is active HIGH.
-    ("CD", "4060", "14-stage counter + osc", 0,
+    ("CD", "4060", "14-stage counter", 0,
      M(11,12), M(1,2,3,4,5,6,7,9,10,13,14,15), None, False, [
          SET(M(11,12), M(12)),
          EXP(M(1,2,3,4,5,6,7,9,10,13,14,15), M(10)),
@@ -727,28 +727,28 @@ ENTRIES = [
      ]),
     # ---- Batch B (74 series, combinational) ----
     # 10 — triple 3-input NAND, DIP-14 (TI SCLS083).
-    gate_entry("PART", "10", "3X 3-in NAND gates", 1,
+    gate_entry("PART", "10", "3X 3-in NAND", 1,
                [((1, 2, 13), 12), ((3, 4, 5), 6), ((9, 10, 11), 8)],
                lambda b: 0 if all(b) else 1),
     # 27 — triple 3-input NOR, same pinout as 10 (Nexperia 74HC27).
-    gate_entry("PART", "27", "3X 3-in NOR gates", 1,
+    gate_entry("PART", "27", "3X 3-in NOR", 1,
                [((1, 2, 13), 12), ((3, 4, 5), 6), ((9, 10, 11), 8)],
                lambda b: 0 if any(b) else 1),
     # 4075 — triple 3-input OR; gate 2 straddles the package
     # (Nexperia 74HC4075): gates 3,4,5->6 / 1,2,8->9 / 11,12,13->10.
-    gate_entry("PART", "4075", "3X 3-in OR gates", 1,
+    gate_entry("PART", "4075", "3X 3-in OR", 1,
                [((3, 4, 5), 6), ((1, 2, 8), 9), ((11, 12, 13), 10)],
                lambda b: 1 if any(b) else 0),
     # 20 — dual 4-input NAND, DIP-14, NC 3/11 (TI SN74HC20).
-    gate_entry("PART", "20", "2X 4-in NAND gates", 1,
+    gate_entry("PART", "20", "2X 4-in NAND", 1,
                [((1, 2, 4, 5), 6), ((9, 10, 12, 13), 8)],
                lambda b: 0 if all(b) else 1),
     # 21 — dual 4-input AND, same pinout as 20 (TI SCLS087).
-    gate_entry("PART", "21", "2X 4-in AND gates", 1,
+    gate_entry("PART", "21", "2X 4-in AND", 1,
                [((1, 2, 4, 5), 6), ((9, 10, 12, 13), 8)],
                lambda b: 1 if all(b) else 0),
     # 30 — single 8-input NAND, DIP-14, NC 9/10/13 (TI SN74HC30).
-    gate_entry("PART", "30", "8-in NAND gate", 1,
+    gate_entry("PART", "30", "8-in NAND", 1,
                [((1, 2, 3, 4, 5, 6, 11, 12), 8)],
                lambda b: 0 if all(b) else 1,
                combos=[0xFF, 0x00, 0xFE, 0xFD, 0xFB, 0xF7,
@@ -756,7 +756,7 @@ ENTRIES = [
                        0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80]),
     # 42 — BCD-to-decimal decoder, outputs active LOW (Renesas
     # HD74HC42). A=15(LSB) B=14 C=13 D=12; Y0..Y9 = 1..7,9,10,11.
-    ("PART", "42", "BCD-decimal, act-L", 0,
+    ("PART", "42", "BCD-decimal decoder", 0,
      M(12,13,14,15), M(1,2,3,4,5,6,7,9,10,11), None, False, [
          SET(M(12,13,14,15), M()),
          EXP(M(1,2,3,4,5,6,7,9,10,11), M(2,3,4,5,6,7,9,10,11)),
@@ -789,7 +789,7 @@ ENTRIES = [
     # function-identical (TI states it in the CD4063B datasheet),
     # so the CD part folds into this entry's label, the same
     # treatment as CD4556B in the 139 entry.
-    ("PART", "85", "4-bit comparator", 0,
+    ("PART", "85", "4-bit comparator /4063", 0,
      M(1,2,3,4,9,10,11,12,13,14,15), M(5,6,7), None, False, [
          SET(M(1,2,3,4,9,10,11,12,13,14,15), M(3,10,13,15)),
          EXP(M(5,6,7), M(5)),
@@ -811,7 +811,7 @@ ENTRIES = [
     # 139 — dual 2-to-4 decoder, outputs active LOW (TI CD74HC139).
     # S1: /E1 A0=2 A1=3, Y0..Y3=4,5,6,7. S2: /E15 A0=14 A1=13,
     # Y0..Y3=12,11,10,9.
-    ("PART", "139", "2X 2-to-4 decoder", 0,
+    ("PART", "139", "2X 2-to-4 decoder /4556", 0,
      M(1,2,3,13,14,15), M(4,5,6,7,9,10,11,12), None, False, [
          SET(M(1,2,3,13,14,15), M(1,15)),
          EXP(M(4,5,6,7,9,10,11,12), M(4,5,6,7,9,10,11,12)),
@@ -1096,7 +1096,7 @@ ENTRIES = [
          EXP(M(2,5,7,10,12,15), M()),
      ]),
     # 173 — quad D register, tri-state outputs, CLR active HIGH.
-    ("PART", "173", "4X D register tri", 0,
+    ("PART", "173", "4X D register tri /4076", 0,
      M(1,2,7,9,10,11,12,13,14,15), M(3,4,5,6), None, True, [
          SET(M(1,2,7,9,10,11,12,13,14,15), M(15)),
          EXP(M(3,4,5,6), M()),
@@ -1250,7 +1250,7 @@ ENTRIES = [
     # CD40257B is pin- and function-identical (the CD-series
     # counterpart of the 74257) -> folded into this entry,
     # its number carried in the label.
-    ("PART", "257", "4X mux tri", 0,
+    ("PART", "257", "4X mux tri /40257", 0,
      M(1,2,3,5,6,10,11,13,14,15), M(4,7,9,12), None, True, [
          SET(M(1,2,3,5,6,10,11,13,14,15), M(2,6,11,13,15)),
          EXPZ(M(4,7,9,12)),
@@ -1337,7 +1337,7 @@ ENTRIES = [
      ]),
     # 48 — BCD-7seg decoder, active-HIGH outputs with internal
     # pull-ups (7448 patterns); pin 4 = BI input as on the 47.
-    ("PART", "48", "BCD-7seg dec, act-H", 0,
+    ("PART", "48", "BCD-7seg decoder", 0,
      M(1,2,3,4,5,6,7), M(9,10,11,12,13,14,15), None, False, [
          SET(M(1,2,3,4,5,6,7), M(3,4,5)),
          SET(M(1,2,6,7), M()),
@@ -1412,7 +1412,7 @@ ENTRIES = [
      ]),
     # 367/368 — hex buffers, SPLIT enables (/OE1: gates 1-4,
     # /OE2: gates 5-6).
-    ("PART", "367", "6X buffer tri 4+2", 0,
+    ("PART", "367", "6X buffer tri split", 0,
      M(1,2,4,6,10,12,14,15), M(3,5,7,9,11,13), None, True, [
          SET(M(1,2,4,6,10,12,14,15), M(1,15)),
          EXPZ(M(3,5,7,9,11,13)),
@@ -1429,7 +1429,7 @@ ENTRIES = [
          SET(M(1,15), M(1,15)),
          EXPZ(M(3,5,7,9,11,13)),
      ]),
-    ("PART", "368", "6X inv buf tri 4+2", 0,
+    ("PART", "368", "6X buf inv tri spl", 0,
      M(1,2,4,6,10,12,14,15), M(3,5,7,9,11,13), None, True, [
          SET(M(1,2,4,6,10,12,14,15), M(1,15)),
          EXPZ(M(3,5,7,9,11,13)),
@@ -1467,40 +1467,40 @@ ENTRIES = [
     # ---- Batch B-CD (combinational + latches) ----
     # CD4011B quad NAND on the CD layout; CD4093B (Schmitt NAND)
     # is vector-identical on the same layout -> twin entry.
-    gate_entry("CD", "4011", "4X NAND gates", 1,
+    gate_entry("CD", "4011", "4X NAND (4011/4093)", 1,
                [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                lambda b: 0 if all(b) else 1),
     # CD4012B dual 4-input NAND (NC 6, 8).
-    gate_entry("CD", "4012", "2X 4-in NAND gates", 1,
+    gate_entry("CD", "4012", "2X 4-in NAND", 1,
                [((2, 3, 4, 5), 1), ((9, 10, 11, 12), 13)],
                lambda b: 0 if all(b) else 1),
     # CD4023B triple 3-input NAND; gate 1 straddles the package.
-    gate_entry("CD", "4023", "3X 3-in NAND gates", 1,
+    gate_entry("CD", "4023", "3X 3-in NAND", 1,
                [((1, 2, 8), 9), ((3, 4, 5), 6), ((11, 12, 13), 10)],
                lambda b: 0 if all(b) else 1),
     # CD4025B triple 3-input NOR, same pinout as CD4023B.
-    gate_entry("CD", "4025", "3X 3-in NOR gates", 1,
+    gate_entry("CD", "4025", "3X 3-in NOR", 1,
                [((1, 2, 8), 9), ((3, 4, 5), 6), ((11, 12, 13), 10)],
                lambda b: 0 if any(b) else 1),
     # CD4030B quad XOR; CD4070B is the same function and pinout
     # -> twin entry.
-    gate_entry("CD", "4030", "4X XOR gates", 1,
+    gate_entry("CD", "4030", "4X XOR (4030/4070)", 1,
                [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                lambda b: b[0] ^ b[1]),
     # CD4071B quad OR, CD layout.
-    gate_entry("CD", "4071", "4X OR gates", 1,
+    gate_entry("CD", "4071", "4X OR", 1,
                [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                lambda b: 1 if any(b) else 0),
     # CD4077B quad XNOR, CD layout.
-    gate_entry("CD", "4077", "4X XNOR gates", 1,
+    gate_entry("CD", "4077", "4X XNOR", 1,
                [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                lambda b: 1 - (b[0] ^ b[1])),
     # CD4081B quad AND, CD layout.
-    gate_entry("CD", "4081", "4X AND gates", 1,
+    gate_entry("CD", "4081", "4X AND", 1,
                [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                lambda b: 1 if all(b) else 0),
     # CD4082B dual 4-input AND, CD4012B pinout.
-    gate_entry("CD", "4082", "2X 4-in AND gates", 1,
+    gate_entry("CD", "4082", "2X 4-in AND", 1,
                [((2, 3, 4, 5), 1), ((9, 10, 11, 12), 13)],
                lambda b: 1 if all(b) else 0),
     # CD4085B dual 2-wide AOI with per-gate INHIBIT.
@@ -1531,7 +1531,7 @@ ENTRIES = [
          SET(M(11), M()),
      ]),
     # CD4086B single 4-wide AOI, expandable (NC pin 4).
-    ("CD", "4086", "4-wide AOI, expand", 1,
+    ("CD", "4086", "4-wide AOI, expandable", 1,
      M(1,2,5,6,8,9,10,11,12,13), M(3), None, False, [
          SET(M(1,2,5,6,8,9,10,11,12,13), M(11)),
          EXP(M(3), M(3)),
@@ -1599,7 +1599,7 @@ ENTRIES = [
      ]),
     # CD4028B BCD-to-decimal decoder, outputs active HIGH.
     # A=10(1) B=13(2) C=12(4) D=11(8); Q0..Q9 = 3,14,2,15,1,6,7,4,9,5.
-    ("CD", "4028", "BCD-decimal, act-H", 0,
+    ("CD", "4028", "BCD-decimal decoder", 0,
      M(10,11,12,13), M(1,2,3,4,5,6,7,9,14,15), None, False, [
          SET(M(10,11,12,13), M()),
          EXP(M(1,2,3,4,5,6,7,9,14,15), M(3)),
@@ -2027,7 +2027,7 @@ ENTRIES = [
      ]),
     # CD4043B quad NOR R/S latch, tri-state outputs, common
     # ENABLE (HIGH drives). R dominates at S=R=1 (not asserted).
-    ("CD", "4043", "4X SR latch tri act-H", 0,
+    ("CD", "4043", "4X SR latch, tri", 0,
      M(3,4,5,6,7,11,12,14,15), M(1,2,9,10), None, True, [
          SET(M(3,4,5,6,7,11,12,14,15), M(3,5,7,11,15)),
          EXP(M(1,2,9,10), M()),
@@ -2059,7 +2059,7 @@ ENTRIES = [
          SET(M(15), M()),
      ]),
     # CD4044B quad NAND R/S latch (active-LOW S/R), tri-state.
-    ("CD", "4044", "4X SR latch tri act-L", 0,
+    ("CD", "4044", "4X SR latch tri, AL", 0,
      M(3,4,5,6,7,11,12,14,15), M(1,9,10,13), None, True, [
          SET(M(3,4,5,6,7,11,12,14,15), M(5)),
          EXP(M(1,9,10,13), M()),
@@ -2151,7 +2151,7 @@ ENTRIES = [
     # H,L->Z / H,H->L). The 74HC38 is the same pinout and
     # function (open-drain NAND buffer), so it folds into this
     # entry's label.
-    od_gate_entry("PART", "03", "4X NAND, open-drain", 1,
+    od_gate_entry("PART", "03", "NAND, open-drain (03/38)", 1,
                   [((1, 2), 3), ((4, 5), 6), ((9, 10), 8), ((12, 13), 11)],
                   lambda b: 0 if all(b) else 1),
     # 05 — hex inverter, OPEN-DRAIN outputs, 04 layout
@@ -2161,11 +2161,11 @@ ENTRIES = [
                    ((11,), 10), ((13,), 12)],
                   lambda b: 1 - b[0]),
     # 09 — quad 2-input AND, OPEN-DRAIN outputs, quad layout.
-    od_gate_entry("PART", "09", "4X AND gates, open-drain", 1,
+    od_gate_entry("PART", "09", "4X AND, open-drain", 1,
                   [((1, 2), 3), ((4, 5), 6), ((9, 10), 8), ((12, 13), 11)],
                   lambda b: 1 if all(b) else 0),
     # 33 — quad 2-input NOR, OPEN-DRAIN outputs, 02 layout.
-    od_gate_entry("PART", "33", "4X NOR gates, open-drain", 1,
+    od_gate_entry("PART", "33", "4X NOR, open-drain", 1,
                   [((2, 3), 1), ((5, 6), 4), ((8, 9), 10), ((11, 12), 13)],
                   lambda b: 0 if any(b) else 1),
     # 266 — quad 2-input XNOR, OPEN-DRAIN outputs. Note the
@@ -2176,20 +2176,20 @@ ENTRIES = [
     # is the 7266. A push-pull part would fail the EXPZ
     # checks closed — no name — the accepted 156/47
     # trade-off.)
-    od_gate_entry("PART", "266", "4X XNOR gates, open-drain", 1,
+    od_gate_entry("PART", "266", "4X XNOR, open-drain", 1,
                   [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                   lambda b: 1 - (b[0] ^ b[1])),
     # 260 — dual 5-input NOR, DIP-14 (catalogue pin list;
     # LS-only in practice — no HC260 datasheet exists).
     # Reduced combos: all-0, each single input, all-1.
-    gate_entry("PART", "260", "2X 5-in NOR gates", 1,
+    gate_entry("PART", "260", "2X 5-in NOR", 1,
                [((1, 2, 3, 12, 13), 5), ((4, 8, 9, 10, 11), 6)],
                lambda b: 0 if any(b) else 1,
                combos=[0, 1, 2, 4, 8, 16, 31]),
     # 137 — 3-to-8 decoder with address latch (Nexperia 74HC137):
     # A0=1 A1=2 A2=3 LE=4 (transparent while LOW) /E1=5 E2=6;
     # outputs active LOW, all HIGH while disabled.
-    ("PART", "137", "3-to-8 dec + latch", 0,
+    ("PART", "137", "3-8 decoder + latch", 0,
      M(1,2,3,4,5,6), M(7,9,10,11,12,13,14,15), None, False, [
          SET(M(1,2,3,4,5,6), M(5)),
          EXP(M(7,9,10,11,12,13,14,15), M(7,9,10,11,12,13,14,15)),
@@ -2285,7 +2285,7 @@ ENTRIES = [
     # Cn+y=11 Cn+z=9. Targeted combos: every product term of
     # the carry equations is exercised (exhaustive 512 combos
     # would overflow the pair table).
-    ("PART", "182", "look-ahead carry", 0,
+    ("PART", "182", "look-ahead carry /40182", 0,
      M(1,2,3,4,5,6,13,14,15), M(7,9,10,11,12), None, False, [
          SET(M(1,2,3,4,5,6,13,14,15), M(1,2,3,4,5,6,14,15)),
          EXP(M(7,9,10,11,12), M(7,10)),
@@ -2818,24 +2818,24 @@ ENTRIES = [
      ]),
     # ---- Batch B-CD (catalogue completion) ----
     # CD4001B quad NOR, CD quad-gate layout (map 1).
-    gate_entry("CD", "4001", "4X NOR gates", 1,
+    gate_entry("CD", "4001", "4X NOR", 1,
                [((1, 2), 3), ((5, 6), 4), ((8, 9), 10), ((12, 13), 11)],
                lambda b: 0 if any(b) else 1),
     # CD4002B dual 4-input NOR, CD4012B pinout.
-    gate_entry("CD", "4002", "2X 4-in NOR gates", 1,
+    gate_entry("CD", "4002", "2X 4-in NOR", 1,
                [((2, 3, 4, 5), 1), ((9, 10, 11, 12), 13)],
                lambda b: 0 if any(b) else 1),
     # CD4072B dual 4-input OR, CD4012B pinout.
-    gate_entry("CD", "4072", "2X 4-in OR gates", 1,
+    gate_entry("CD", "4072", "2X 4-in OR", 1,
                [((2, 3, 4, 5), 1), ((9, 10, 11, 12), 13)],
                lambda b: 1 if any(b) else 0),
     # CD4073B triple 3-input AND, CD4023B pinout.
-    gate_entry("CD", "4073", "3X 3-in AND gates", 1,
+    gate_entry("CD", "4073", "3X 3-in AND", 1,
                [((1, 2, 8), 9), ((3, 4, 5), 6), ((11, 12, 13), 10)],
                lambda b: 1 if all(b) else 0),
     # CD4078B 8-input NOR/OR (NOR out pin 1, OR out pin 13,
     # DIP-14 CD power, map 1).
-    ("CD", "4078", "8-in NOR/OR gate", 1,
+    ("CD", "4078", "8-in NOR/OR", 1,
      M(2,3,4,5,9,10,11,12), M(1,13), None, False, [
          SET(M(2,3,4,5,9,10,11,12), M()),
          EXP(M(1,13), M(1)),
@@ -2891,7 +2891,7 @@ ENTRIES = [
     # CD4022B octal counter/divider (Q0..Q7 = 2,1,3,7,11,4,5,
     # 10; CO = 12, HIGH for counts 0-3; CLK 14 rising, INH 13,
     # RST 15 HIGH).
-    ("CD", "4022", "octal counter", 0,
+    ("CD", "4022", "8X counter/divider", 0,
      M(13,14,15), M(1,2,3,4,5,7,10,11,12), None, False, [
          SET(M(13,14,15), M(15)),
          EXP(M(1,2,3,4,5,7,10,11,12), M(2,12)),
@@ -3360,116 +3360,7 @@ ENTRIES = [
     # released otherwise. Back in the library with the 6-gate
     # design (2027-01-01): its seat needs VCC T1 and GND B4,
     # both single-role gates now.
-    od_gate_entry("CD", "40107", "2X NAND gates, open-drain", 2,
+    od_gate_entry("CD", "40107", "2X NAND, open-drain", 2,
                   [((1, 2), 3), ((7, 6), 5)],
                   lambda b: 0 if all(b) else 1),
 ]
-
-# ------------------------------------------------------------------
-# Name facts — the audited per-entry data the name generator
-# (gen_library.py -> S4_NFLG / S4_TSTRS -> the composers in
-# master/main.c and master/oled.h) builds every row-1 name
-# from, per Claude's PROPOSED-CHANGES sections 2-8 (owner
-# approved 2027-01-01). No name is edited by hand any more:
-# a name is a deduction from the entry's kind/base plus these
-# facts and the family verdict. Provenance: two datasheet
-# audits (manufacturer sources only - TI, Nexperia, onsemi,
-# Toshiba, ST), 2027-01-01: the CD-native audit (which of the
-# 54 CD entries have a same-number 74HC/HCT twin) and the
-# mirror audit (CD twins for 74 entries; LS existence for
-# all 143 entries). The asserts at the bottom pin the
-# audited counts so a careless edit fails loudly.
-
-# LS_EXISTS: a genuine TTL-type (74LS or other bipolar TTL)
-# version of the entry's function+pinout exists. 83 YES /
-# 60 NO: NO for every CD-native entry (no bipolar TTL line
-# ever used 4000-series numbers) and for the 74-numbered
-# 4049, 4050, 4075, 40102, 40103 and 238 (the 74LS238 does
-# not exist - a circulating marketplace listing is a doctored
-# HC datasheet). A TTL-type verdict on a NO entry is a
-# family conflict, never a name.
-LS_EXISTS = {
-    "193", "192", "191", "190", "00", "08", "32", "86", "02",
-    "04", "125", "126", "138", "157", "160", "161", "165",
-    "175", "595", "74", "112", "10", "27", "20", "21", "30",
-    "42", "85", "139", "155", "156", "158", "279", "280",
-    "162", "163", "164", "166", "174", "173", "194", "195",
-    "251", "253", "257", "258", "47", "48", "365", "366",
-    "367", "368", "393", "03", "05", "09", "33", "266",
-    "260", "137", "147", "148", "182", "259", "375", "378",
-    "379", "399", "107", "109", "113", "294", "390", "590",
-    "594", "597", "73", "77", "78", "90", "92", "93", "95",
-}
-
-# LS_ONLY: the mirror fact - an LS version exists but no
-# CMOS version at all (74HC or CD) was ever made. A CMOS
-# verdict on one of these is the symmetric family conflict.
-LS_ONLY = {"92", "260", "399"}
-
-# TWIN_X: the cross-series twin - the same function+pinout
-# catalogued in the OTHER series, verified pin-identical.
-# For a 74-numbered entry the value is its CD4000 number;
-# for a CD-native entry the twin is the same-number 74HC
-# part, so the value equals the base (kept explicit so the
-# table reads as the full audit record, not a rule).
-TWIN_X = {
-    # 74-numbered -> CD twin (the fourteen folds the library
-    # already carried, plus 192/193/194/40102/40103, whose
-    # CD twins the mirror audit found pin-identical - the
-    # folds were simply missed when the entries were built)
-    "85": "4063", "139": "4556", "160": "40160",
-    "161": "40161", "162": "40162", "163": "40163",
-    "173": "4076", "174": "40174", "175": "40175",
-    "182": "40182", "257": "40257", "4049": "4049",
-    "4050": "4050", "4075": "4075", "192": "40192",
-    "193": "40193", "194": "40194", "40102": "40102",
-    "40103": "40103",
-    # CD-native -> same-number 74HC twin (18, from the
-    # CD-native audit; all four of Claude's examples -
-    # 4017, 4040, 4060, 4511 - are in this set)
-    "4002": "4002", "4015": "4015", "4017": "4017",
-    "4020": "4020", "4022": "4022", "4024": "4024",
-    "4028": "4028", "4040": "4040", "4060": "4060",
-    "4072": "4072", "4078": "4078", "4094": "4094",
-    "4510": "4510", "4511": "4511", "4516": "4516",
-    "4518": "4518", "4520": "4520", "4543": "4543",
-}
-
-# TWIN_S: a second candidate in the SAME series sharing the
-# entry (the tester cannot separate the pair on this
-# hardware): the 74LS/HC03 and 74LS/HC38 open-drain NANDs,
-# the plain/Schmitt CD4011/CD4093, the CD4030/CD4070 XORs.
-TWIN_S = {"03": "38", "4011": "4093", "4030": "4070"}
-
-# SCHMITT_SPLIT: the TWIN_S pair splits on Schmitt input
-# type (plain vs Schmitt) - the fact behind the result
-# screen's "SCHMITT NOT TESTABLE" note row. The 00/132 twin
-# and the hex-inverter union carry the same caveat but are
-# kinds of their own, handled structurally by the composers.
-SCHMITT_SPLIT = {"4011"}
-
-# COUNTER_CLOCKS: clock inputs per counter entry - the
-# 190/191 take one clock (direction from the D/U pin), the
-# 192/193 take two (separate up/down clocks). Drives the
-# function row's 1-CLK / 2-CLK discriminator (section 6).
-COUNTER_CLOCKS = {"190": 1, "191": 1, "192": 2, "193": 2}
-
-# --- audited-count guards -------------------------------------
-_BASES = [e[1] for e in ENTRIES]
-_CD_BASES = {e[1] for e in ENTRIES if e[0] == "CD"}
-assert len(_BASES) == len(set(_BASES)) == 143
-assert LS_EXISTS <= set(_BASES) and len(LS_EXISTS) == 83
-assert not (_CD_BASES & LS_EXISTS) and len(_CD_BASES) == 54
-assert not ({"4049", "4050", "4075", "40102", "40103", "238"}
-            & LS_EXISTS)
-assert len(set(_BASES) - LS_EXISTS) == 60
-assert LS_ONLY <= LS_EXISTS and len(LS_ONLY) == 3
-assert not (_CD_BASES & LS_ONLY)
-assert set(TWIN_X) <= set(_BASES) and len(TWIN_X) == 37
-assert {b for b in TWIN_X if b in _CD_BASES} == {
-    "4002", "4015", "4017", "4020", "4022", "4024", "4028",
-    "4040", "4060", "4072", "4078", "4094", "4510", "4511",
-    "4516", "4518", "4520", "4543"}
-assert set(TWIN_S) <= set(_BASES) and SCHMITT_SPLIT <= set(TWIN_S)
-assert set(COUNTER_CLOCKS) == \
-    {e[1] for e in ENTRIES if e[0] == "COUNTER"}

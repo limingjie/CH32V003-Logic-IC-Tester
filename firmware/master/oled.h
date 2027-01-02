@@ -403,24 +403,10 @@ static void ui_set_line(int row, const char *text)
 	ui_lines[row][UI_COLS] = 0;
 }
 
-/* Filled-cell count the physical bar page currently shows;
- * -1 = unknown. ui_progress() redraws the bar page only when
- * this changes (see ui_progress for the watchdog invariant
- * behind the dirty check). ui_clear() — the first step of
- * every wholesale screen change (scan start, result, fault,
- * splash) — resets it, because the full draw that follows
- * overwrites the bar page with other content. The bar row's
- * text (ui_lines[UI_BAR_ROW]) is written only by ui_bar_set(),
- * so a ui_note()'s full redraw in between cannot desync it:
- * it re-renders exactly the string ui_bar_set() last set,
- * whose filled count is the cached one. */
-static int ui_bar_drawn = -1;
-
 static void ui_clear(void)
 {
 	for (int r = 0; r < UI_ROWS; r++) ui_set_line(r, "");
 	ui_draw_on = 0;
-	ui_bar_drawn = -1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -434,7 +420,7 @@ static void ui_clear(void)
 static int ui_result_shown;
 static int ui_notes;
 static int ui_wrap_name(const char *name, int first_row, int max_lines);
-static int ui_bar_set(int done, int total);
+static void ui_bar_set(int done, int total);
 
 static void ui_scan_start(void)
 {
@@ -462,25 +448,15 @@ static void ui_note(const char *text)
 /* ------------------------------------------------------------------ */
 /* Progress bar: the bottom row of the progress screen,               */
 /* "[#####-----]" — 19 cells between the brackets, exactly one line.   */
-/* main.c counts 100 units over a whole scan, allocated by the        */
-/* stages' real durations (timing audit in the commit history):       */
-/* Stage 0 (the long census, ~7 s) owns 0..74, advanced per return    */
-/* contact; Stage 1 lands at 75; Stage 2 at 77; Stage 3 advances      */
-/* per verdict (77..93: pass 1 per pin, then the re-probe per         */
-/* verdict); family 95; rail re-confirm 96; Stage 4 advances per      */
-/* candidate (96..99). Every scan ending — result, no-match, fault —  */
-/* forces 100 before the screen switches, so the bar completes        */
-/* exactly at scan end on the fastest and slowest paths alike.        */
-/* ui_progress() rewrites only the bar's page, keeping each update    */
-/* to one 128-byte I2C transfer — and only when the rendered bar      */
-/* actually changes (the dirty check in ui_progress).                 */
+/* Stage 0 is the long, frozen-looking stage, so the bar advances     */
+/* once per return contact there and once per later stage boundary    */
+/* (main.c counts 20 units over a whole scan). ui_progress()          */
+/* rewrites only the bar's page, keeping each update to one 128-byte  */
+/* I2C transfer.                                                      */
 
 #define UI_BAR_ROW (UI_ROWS - 1)
 
-/* Compose the bar line in ui_lines and return its filled-cell
- * count — the whole rendered state, so callers can dirty-check
- * on it. */
-static int ui_bar_set(int done, int total)
+static void ui_bar_set(int done, int total)
 {
 	char line[UI_COLS + 1];
 	int cells = UI_COLS - 2;
@@ -493,29 +469,13 @@ static int ui_bar_set(int done, int total)
 	line[UI_COLS - 1] = ']';
 	line[UI_COLS] = 0;
 	ui_set_line(UI_BAR_ROW, line);
-	return filled;
 }
 
 static void ui_progress(int done, int total)
 {
 	if (ui_result_shown) return;
-	/* Dirty check — a watchdog invariant, not a cosmetic
-	 * optimisation. While the rail is up, the slave cuts VCC
-	 * after 500 ms without a valid bus frame, and one page
-	 * write is ~12 ms of I2C during which no bus frame can
-	 * be sent. A loop that redrew per iteration starved the
-	 * watchdog and killed the rail mid-scan: Stage 4's
-	 * candidate loop (143 candidates, no bus frame until
-	 * the first fetch) redrew 143 times ≈ 1.7 s (bench
-	 * regression, 2027-01-01). Powered-phase progress calls
-	 * must therefore cost I2C time only when the bar's
-	 * filled count changes — across that whole loop the
-	 * value moves 96..98 of 100, one rendered state (18 of
-	 * 19 cells), so it now draws nothing at all. */
-	int filled = ui_bar_set(done, total);
-	if (filled == ui_bar_drawn) return;
+	ui_bar_set(done, total);
 	ui_draw_page(UI_BAR_ROW);
-	ui_bar_drawn = filled;
 }
 
 static void ui_fault(const char *msg)
@@ -555,21 +515,14 @@ static void ui_splash(void)
 /*              stored label in digit-x form, uppercased and          */
 /*              abbreviated to fit; a counter's confirmed             */
 /*              modulus is appended ("UP/DOWN COUNTER MOD16").        */
-/*   note       "SCHMITT NOT TESTABLE" — present only for a           */
-/*              Schmitt-split entry whose name takes one row          */
-/*              (see ui_screen_v4).                                   */
-/*   package/   "DIP-16" at the left of one shared row, the power     */
-/*   power      group right-aligned in the original colon form:       */
-/*              "DIP-16" ... "VCC:16 GND:8" is exactly 21 chars       */
-/*              (the v3 header dropped the colons only because        */
-/*              that one row also carried the counts; the seat is     */
-/*              visible in the drawing's pin geometry, so no MAP      */
-/*              line is needed). With no map applied the group        */
-/*              shows as "--" and the counts row is omitted.          */
-/*   counts     "<n>X INPUT(S) <m> OUTPUT(S)", spelled out in the     */
-/*              digit-x form; n + m <= 14 on any seat (16 contacts    */
-/*              minus VCC and GND), which bounds the row at           */
-/*              exactly 21 chars (see ui_result).                     */
+/*   package    "DIP-16" / "DIP-14" / "DIP-8" — the package alone    */
+/*              (the old MAP line is gone; the seat is visible        */
+/*              in the drawing's pin geometry).                       */
+/*   header     "VCC16 GND8 8IN 6OUT" — colon-free and uniform, so    */
+/*              two-digit counts need no fallback: the worst case     */
+/*              "VCC16 GND8 12IN 11OUT" is exactly 21 chars. With     */
+/*              no map applied the pins show as "--" and the          */
+/*              counts are omitted.                                   */
 /*   drawing    the IC drawing (pages 5..7, bottom-anchored): the     */
 /*              part in its shell at its real pin count, letters      */
 /*              per DUT pin — V = VCC, G = GND, I = input,            */
@@ -616,57 +569,33 @@ static int ui_wrap_name(const char *name, int first_row, int max_lines)
 /* ------------------------------------------------------------------ */
 /* The v4 name and function lines (OLED only — the console prints     */
 /* the full composed name and never needs these). ui_screen_v4()      */
-/* GENERATES both from the identified entry's kind/base/label, its    */
-/* audited name facts (ui_facts_t), the family verdict and a          */
-/* confirmed counter modulus — the generator of PROPOSED-CHANGES      */
-/* sections 2-7, on the section-8 vehicle (facts stored per entry     */
-/* in tools/library_def.py, carried in S4_NFLG / S4_TSTRS). The       */
-/* rules, shared with the console's s4_compose_name():                */
+/* builds both from the identified entry's kind/base/label, the       */
+/* family verdict and a confirmed counter modulus:                    */
 /*                                                                    */
-/*   name: family + IC code only, asserting exactly the candidate     */
-/*   set the evidence supports. A single-series CMOS match is         */
-/*   "74HC-CLASS <code>" (never a bare 74HC number — nothing here     */
-/*   can confirm HC over CD4000) or "CD<code>B"; a candidate set      */
-/*   spanning two series names both ("74HC<code>/CD<twin>"); an       */
-/*   LS verdict collapses to the LS form (the CD candidate is         */
-/*   CMOS-only); an indeterminate verdict wears the 74X scheme        */
-/*   ("74X193", "74X139/CD4556", CD numbers bare of their B — the     */
-/*   proposal's lowercase "74x" is emitted as 'X': the font range     */
-/*   is 0x20..0x5F and the panel folds case to the same glyph); a     */
-/*   verdict the candidate set cannot satisfy is a conflict form      */
-/*   ("<code> (TTL-TYPE?)" when no TTL version exists, "<code>        */
-/*   (CMOS?)" for an LS-only part under a CMOS verdict). Only the     */
-/*   hex-inverter union, with five candidates, takes two name         */
-/*   lines ("74HC04/14" / "CD40106/4069/4584"); its indeterminate     */
-/*   form splits the same way ("74X04/14" / "CD40106/4069/4584").     */
+/*   name: family + IC code only. Single-family forms mirror the      */
+/*   console prefix ("74HC-CLASS 175", "74LS174", "CD4017B"); a       */
+/*   candidate set spanning two families (a 74HC part with a CD       */
+/*   fold-in twin) combines on one line under a CMOS verdict as       */
+/*   "74HC<code>/CD<code>" — only the hex-inverter union, with        */
+/*   five candidates, takes two lines ("74HC04/14" /                  */
+/*   "CD40106/4069/4584"). An LS verdict collapses to the single       */
+/*   LS row (the CD candidate is CMOS-only), and an                   */
+/*   indeterminate verdict shows the bare candidate numbers.          */
 /*                                                                    */
 /*   function: the stored label uppercased (labels already carry      */
-/*   the digit-x count forms), with an abbreviation pass, applied     */
-/*   in order, stopping as soon as the line fits 21 chars:            */
+/*   the digit-x count forms), with a trailing " /<digits>" fold      */
+/*   suffix stripped — the fold lives in the name lines now — and     */
+/*   an abbreviation pass, applied in order, stopping as soon as      */
+/*   the line fits 21 chars:                                          */
 /*     BUFFER -> BUF, COUNTER -> CTR, DECODER -> DEC,                 */
-/*     EXPANDABLE -> EXP, OPEN-DRAIN -> OD, OPEN-COLL. -> OC,         */
-/*     ", " -> ",", HIGH -> HI, ADDRESSABLE -> ADDR.                  */
-/*   Open outputs are spelled in the verdict's own vocabulary         */
-/*   first (OPEN-DRAIN on a CMOS or open verdict, OPEN-COLL. on a     */
-/*   TTL-type verdict) and abbreviated only if the spelled form       */
-/*   cannot fit. A counter's function is generated from its           */
-/*   confirmed modulus and its clock count ("U/D CTR MOD16            */
-/*   2-CLK") — the two facts that separate 190/191/192/193.           */
+/*     EXPANDABLE -> EXP, ", " -> ",", HIGH -> HI,                    */
+/*     OPEN-DRAIN -> OD, ADDRESSABLE -> ADDR.                         */
+/*   The twin/union forms are fixed strings ("NAND SCHMITT ?",        */
+/*   "6X INVERTER SCHMITT?", "6X INVERTER FAMILY ?"); a counter's     */
+/*   function is "UP/DOWN COUNTER" plus " MOD<n>" when the run        */
+/*   confirmed a modulus (exactly 21 chars at MOD10/MOD16).           */
 /*   The pass runs ONLY in this OLED compose path; the console        */
 /*   always sees the full labels.                                     */
-/*                                                                    */
-/*   note: the Schmitt-split note row, "SCHMITT NOT TESTABLE"         */
-/*   (the limit is this instrument's capability, not the run's).      */
-/*   An entry whose candidates split on Schmitt input type gets       */
-/*   the note on its own row between the function and package         */
-/*   rows whenever its name takes one row: the 00/132 twin in         */
-/*   every verdict, the CD4011/4093 twin (the facts'                  */
-/*   schmitt_split flag), and the hex-inverter union under an LS      */
-/*   verdict (function row "6X INVERTER"). The union's CMOS form      */
-/*   already fills all 8 rows with its two name rows, so it keeps     */
-/*   the inline tail ("6X INVERTER SCHMITT?"), and its                */
-/*   indeterminate form keeps "6X INVERTER FAMILY ?" — the            */
-/*   unknown family is the larger caveat there.                       */
 /*                                                                    */
 /* kind is main.c's EK_* value and fam its FAM_* value (LS 1,         */
 /* CMOS 2; anything else reads as indeterminate here).                */
@@ -679,38 +608,32 @@ static int ui_wrap_name(const char *name, int first_row, int max_lines)
 #define UIF_LS        1 /* main.c FAM_LS       */
 #define UIF_CMOS      2 /* main.c FAM_CMOS     */
 
-/* The identified entry's name facts, audited in
- * tools/library_def.py and carried to the master in the
- * generated S4_NFLG / S4_TSTRS tables (lib_get() unpacks
- * them into libentry_t; stage4_identify() passes them
- * across). ui_screen_v4() generates the name and function
- * rows from these facts + the family verdict — the same
- * generator rules s4_compose_name() implements for the
- * console (PROPOSED-CHANGES sections 2-8): no name is a
- * stored string anywhere. */
-typedef struct {
-	int ls_exists;     /* a TTL (74LS-class) version exists */
-	int cmos_exists;   /* a CMOS version exists (0: LS-only) */
-	int has_twin_x;    /* a cross-series twin exists */
-	int has_twin_s;    /* a same-series second number exists */
-	int schmitt_split; /* the same-series twin splits on Schmitt */
-	int clocks;        /* counters: clock inputs 1/2; else 0 */
-	const char *twin_x; /* cross-series twin number (74-numbered
-	                     * entries; a CD entry's is its own base) */
-	const char *twin_s; /* same-series second number, or NULL */
-} ui_facts_t;
+/* Candidate sets spanning two families, as "base=fold" pairs
+ * in one packed blob (the 74HC number is the base itself). All
+ * fourteen pairs combine into one name line under a CMOS
+ * verdict; the last seven (160-163, 174, 175, 4075) are the
+ * silent coverage folds whose CD twin joins the screen here
+ * for the first time. The blob is walked at run time: a
+ * constant-bound array loop here was unrolled per entry by
+ * the compiler (~45 B of code per fold), a data-driven walk
+ * stays one loop however many pairs are added. */
+static const char UI_FOLD_MAP[] =
+	"85=4063\0" "139=4556\0" "160=40160\0" "161=40161\0"
+	"162=40162\0" "163=40163\0" "173=4076\0" "174=40174\0"
+	"175=40175\0" "182=40182\0" "257=40257\0" "4049=4049\0"
+	"4050=4050\0" "4075=4075\0";
 
-/* Hand substring search for ui_replace_all(): the library
- * strstr costs ~800 B of newlib in the product link, for this
- * one small job. Same contract as strstr for our uses (needle
- * never empty here): first match in h, or NULL. */
-static char *ui_strstr(char *h, const char *n)
+static const char *ui_fold_of(const char *base)
 {
-	if (!*n) return h;
-	for (; *h; h++) {
-		const char *a = h, *b = n;
-		while (*a && *b && *a == *b) { a++; b++; }
-		if (!*b) return h;
+	size_t bl = strlen(base);
+	for (const char *p = UI_FOLD_MAP; *p;) {
+		size_t il = strlen(p);
+		/* an item is "base=fold": the base matches when
+		 * it fills the item exactly up to the '=' */
+		if (il > bl && p[bl] == '=' &&
+		    memcmp(p, base, bl) == 0)
+			return p + bl + 1;
+		p += il + 1;
 	}
 	return NULL;
 }
@@ -719,15 +642,14 @@ static void ui_replace_all(char *s, const char *from, const char *to)
 {
 	size_t fl = strlen(from), tl = strlen(to);
 	char *p = s;
-	while ((p = ui_strstr(p, from)) != NULL) {
+	while ((p = strstr(p, from)) != NULL) {
 		memmove(p + tl, p + fl, strlen(p + fl) + 1);
 		memcpy(p, to, tl);
 		p += tl;
 	}
 }
 
-static void ui_label_line(const char *label, int fam, char *out,
-                          unsigned n)
+static void ui_label_line(const char *label, char *out, unsigned n)
 {
 	unsigned i = 0;
 	for (; i + 1 < n && label[i]; i++) {
@@ -738,10 +660,7 @@ static void ui_label_line(const char *label, int fam, char *out,
 	out[i] = 0;
 	/* Strip a trailing " /<digits>" fold suffix (the 139's
 	 * "/4556" and its kin): the fold is named in the v4
-	 * name lines, so the function line need not repeat it.
-	 * Labels no longer carry fold suffixes since the name
-	 * generator landed (the fold is entry data now); the
-	 * strip stays as a guard for any that returns. */
+	 * name lines, so the function line need not repeat it. */
 	for (char *p = out; *p; p++) {
 		if (p[0] == ' ' && p[1] == '/') {
 			const char *q = p + 2;
@@ -749,21 +668,11 @@ static void ui_label_line(const char *label, int fam, char *out,
 			if (*q == 0 && q > p + 2) { *p = 0; break; }
 		}
 	}
-	/* Open outputs in the verdict's own vocabulary
-	 * (section 7): a bipolar die's open output is a
-	 * collector, a CMOS die's is a drain. The stored
-	 * label always says open-drain; a TTL-type verdict
-	 * rewrites it before the fit pass, which may still
-	 * abbreviate either spelled form when it cannot
-	 * fit (OPEN-DRAIN -> OD, OPEN-COLL. -> OC). */
-	if (fam == UIF_LS)
-		ui_replace_all(out, "OPEN-DRAIN", "OPEN-COLL.");
 	static const char *const rules[][2] = {
 		{ "BUFFER", "BUF" }, { "COUNTER", "CTR" },
 		{ "DECODER", "DEC" }, { "EXPANDABLE", "EXP" },
-		{ "OPEN-DRAIN", "OD" }, { "OPEN-COLL.", "OC" },
 		{ ", ", "," }, { "HIGH", "HI" },
-		{ "ADDRESSABLE", "ADDR" },
+		{ "OPEN-DRAIN", "OD" }, { "ADDRESSABLE", "ADDR" },
 	};
 	for (unsigned r = 0; r < sizeof(rules) / sizeof(rules[0]); r++) {
 		if (strlen(out) <= UI_COLS) break;
@@ -772,12 +681,10 @@ static void ui_label_line(const char *label, int fam, char *out,
 }
 
 static void ui_screen_v4(int kind, const char *base, const char *label,
-                         int fam, int modulus, const ui_facts_t *f,
+                         int fam, int modulus,
                          char *name, unsigned nname,
-                         char *func, unsigned nfunc,
-                         char *note, unsigned nnote)
+                         char *func, unsigned nfunc)
 {
-	if (note && nnote) note[0] = 0;
 	if (kind == UIK_INV) {
 		if (fam == UIF_CMOS)
 			snprintf(name, nname,
@@ -785,117 +692,59 @@ static void ui_screen_v4(int kind, const char *base, const char *label,
 		else if (fam == UIF_LS)
 			snprintf(name, nname, "74LS04/14");
 		else
-			snprintf(name, nname,
-			         "74X04/14\nCD40106/4069/4584");
-		if (fam == UIF_LS) {
-			/* One name row: the Schmitt caveat gets
-			 * its own note row and the function row
-			 * is the plain description. */
-			snprintf(func, nfunc, "6X INVERTER");
-			if (note) snprintf(note, nnote,
-			                   "SCHMITT NOT TESTABLE");
-		} else {
-			/* CMOS fills all 8 rows (two name rows)
-			 * and the indeterminate form's caveat is
-			 * the family itself: both keep the
-			 * inline tail. */
-			snprintf(func, nfunc, "%s",
-			         fam == UIF_CMOS
-			         ? "6X INVERTER SCHMITT?"
-			         : "6X INVERTER FAMILY ?");
-		}
+			snprintf(name, nname, "04/14/40106/4069/4584");
+		snprintf(func, nfunc, "%s",
+		         (fam == UIF_LS || fam == UIF_CMOS)
+		         ? "6X INVERTER SCHMITT?"
+		         : "6X INVERTER FAMILY ?");
 		return;
 	}
 	if (kind == UIK_NAND_TWIN) {
 		if (fam == UIF_CMOS)
 			snprintf(name, nname, "74HC-CLASS 00/132");
 		else if (fam == UIF_LS)
-			snprintf(name, nname, "74LS00/132");
+			snprintf(name, nname, "74LS 00/132");
 		else
-			snprintf(name, nname, "74X00/132");
-		snprintf(func, nfunc, "4X NAND GATES");
-		if (note) snprintf(note, nnote, "SCHMITT NOT TESTABLE");
+			snprintf(name, nname, "00/132");
+		snprintf(func, nfunc, "NAND SCHMITT ?");
 		return;
 	}
-	/* The generated name — the same rules as the console's
-	 * s4_name_core(): an LS verdict collapses to the LS
-	 * form, a cross-series candidate set names both series,
-	 * an open family wears the 74X scheme (a CD number
-	 * drops its B), and a verdict the candidate set cannot
-	 * satisfy is a conflict form, never a name. */
-	if (fam == UIF_LS) {
-		if (!f->ls_exists)
-			snprintf(name, nname, "%s (TTL-TYPE?)", base);
-		else if (f->has_twin_s)
-			snprintf(name, nname, "74LS%s/%s", base,
-			         f->twin_s);
-		else
-			snprintf(name, nname, "74LS%s", base);
-	} else if (fam == UIF_CMOS) {
-		if (!f->cmos_exists)
-			snprintf(name, nname, "%s (CMOS?)", base);
-		else if (kind == UIK_CD) {
-			if (f->has_twin_s)
-				snprintf(name, nname, "CD%s/%s", base,
-				         f->twin_s);
-			else if (f->has_twin_x)
-				snprintf(name, nname, "74HC%s/CD%s",
-				         base, base);
-			else
-				snprintf(name, nname, "CD%sB", base);
-		} else if (f->has_twin_x)
-			snprintf(name, nname, "74HC%s/CD%s", base,
-			         f->twin_x);
-		else if (f->has_twin_s)
-			snprintf(name, nname, "74HC-CLASS %s/%s", base,
-			         f->twin_s);
+	const char *fold = NULL;
+	if (kind == UIK_PART)
+		fold = ui_fold_of(base);
+	if (fam == UIF_CMOS) {
+		if (fold)
+			snprintf(name, nname, "74HC%s/CD%s", base, fold);
+		else if (kind == UIK_CD)
+			snprintf(name, nname, "CD%sB", base);
 		else
 			snprintf(name, nname, "74HC-CLASS %s", base);
+	} else if (fam == UIF_LS) {
+		snprintf(name, nname, "74LS%s", base);
 	} else {
-		if (kind == UIK_CD) {
-			if (f->has_twin_s)
-				snprintf(name, nname, "CD%s/%s", base,
-				         f->twin_s);
-			else if (f->has_twin_x)
-				snprintf(name, nname, "74X%s/CD%s", base,
-				         base);
-			else
-				snprintf(name, nname, "CD%s", base);
-		} else if (f->has_twin_x)
-			snprintf(name, nname, "74X%s/CD%s", base,
-			         f->twin_x);
-		else if (f->has_twin_s)
-			snprintf(name, nname, "74X%s/%s", base,
-			         f->twin_s);
+		if (fold && strcmp(fold, base) != 0)
+			snprintf(name, nname, "%s/%s", base, fold);
+		else if (kind == UIK_COUNTER)
+			snprintf(name, nname, "74-SERIES %s", base);
 		else
-			snprintf(name, nname, "74X%s", base);
+			snprintf(name, nname, "%s", base);
 	}
 	if (kind == UIK_COUNTER) {
-		/* Section 6: the confirmed modulus and the
-		 * entry's clock count — the two facts that
-		 * separate 190/191 (one clock, direction pin)
-		 * from 192/193 (two clocks) and each pair by
-		 * modulus. The label is a placeholder, so the
-		 * function text is generated, not read. */
+		/* All four counter entries (190-193) are up/down
+		 * counters; the label is a placeholder, so the
+		 * function text is fixed and the confirmed
+		 * modulus rides on the same line. */
 		if (modulus)
-			snprintf(func, nfunc, "U/D CTR MOD%d %d-CLK",
-			         modulus, f->clocks);
+			snprintf(func, nfunc, "UP/DOWN COUNTER MOD%d",
+			         modulus);
 		else
-			snprintf(func, nfunc, "U/D CTR %d-CLK",
-			         f->clocks);
+			snprintf(func, nfunc, "UP/DOWN COUNTER");
 	} else {
-		ui_label_line(label, fam, func, nfunc);
+		ui_label_line(label, func, nfunc);
 	}
-	/* A same-series twin that splits on Schmitt input
-	 * type (CD4011 plain / CD4093 Schmitt, the facts'
-	 * schmitt_split flag): one name row in every
-	 * verdict, so the note gets its own row. */
-	if (note && f->schmitt_split)
-		snprintf(note, nnote, "SCHMITT NOT TESTABLE");
 }
 
 static void ui_result(const char *name, const char *func_line,
-                      const char *note_line,
                       const char *fam_line, int vcc_pin, int gnd_pin,
                       const char *pkg, int span,
                       const char *letters, int n_in, int n_out)
@@ -903,74 +752,34 @@ static void ui_result(const char *name, const char *func_line,
 	ui_clear();
 	int row;
 	if (name) {
-		/* v4: name rows, function row, the Schmitt note
-		 * row when the entry carries one, then the
-		 * package/power row, the counts row and the
-		 * drawing. */
+		/* v4: name rows, function row, package row, then
+		 * the pins header and the drawing. */
 		row = ui_wrap_name(name, 0, 2);
 		if (func_line) ui_set_line(row++, func_line);
-		if (note_line && note_line[0])
-			ui_set_line(row++, note_line);
+		if (pkg) ui_set_line(row++, pkg);
 	} else if (fam_line) {
 		/* Fingerprint screen, same skeleton: family,
-		 * no-match, package/power row, counts row,
+		 * no-match, package (when a map applied), header,
 		 * drawing. */
 		char line[UI_COLS + 1];
 		snprintf(line, sizeof(line), "FAMILY: %s", fam_line);
 		ui_set_line(0, line);
 		ui_set_line(1, "NO LIBRARY MATCH");
 		row = 2;
+		if (pkg) ui_set_line(row++, pkg);
 	} else {
 		ui_set_line(0, "NO LIBRARY MATCH");
 		ui_set_line(1, "STAGE 0: UNKNOWN MAP");
 		row = 2;
 	}
 	{
-		/* Package + power share one row: the package at
-		 * the left, the power group right-aligned in the
-		 * original colon form — "DIP-16" + "VCC:16 GND:8"
-		 * is exactly 21 chars with its spacing (the
-		 * colons only ever left because the old single
-		 * header row had no room). With no package the
-		 * power group stands alone, right-aligned; with
-		 * no power nodes found it reads "VCC-- GND--",
-		 * as before. */
-		char pwr[20], line[UI_COLS + 1];
+		char hdr[64];
 		if (vcc_pin > 0)
-			snprintf(pwr, sizeof(pwr), "VCC:%d GND:%d",
-			         vcc_pin, gnd_pin);
+			snprintf(hdr, sizeof(hdr), "VCC%d GND%d %dIN %dOUT",
+			         vcc_pin, gnd_pin, n_in, n_out);
 		else
-			snprintf(pwr, sizeof(pwr), "VCC-- GND--");
-		int pl = pkg ? (int)strlen(pkg) : 0;
-		int rl = (int)strlen(pwr);
-		int start = UI_COLS - rl;
-		if (start < pl + 1) start = pl + 1; /* proven unreachable:
-		                                     * 6 + 1 + 12 <= 21 */
-		int i = 0;
-		if (pl) { memcpy(line, pkg, pl); i = pl; }
-		while (i < start) line[i++] = ' ';
-		memcpy(line + start, pwr, rl);
-		line[start + rl] = 0;
-		ui_set_line(row++, line);
-	}
-	if (vcc_pin > 0) {
-		/* Counts row, spelled out in the digit-x form.
-		 * Fit is arithmetic, not sampled: a result sits
-		 * on at most 16 contacts, two of which are VCC
-		 * and GND, so n_in + n_out <= 14; the longest
-		 * strings that bound allows are "12X INPUTS 2X
-		 * OUTPUTS", "10X INPUTS 4X OUTPUTS" and "14X
-		 * INPUTS 0X OUTPUTS" — each exactly 21 chars.
-		 * (The old header's "12IN 11OUT" worst case was
-		 * a formatting placeholder: no 16-pin part can
-		 * have 23 signal pins.) audit_screens.py
-		 * brute-forces every (in, out) pair under the
-		 * bound through this format. */
-		char cnt[UI_COLS + 1];
-		snprintf(cnt, sizeof(cnt), "%dX INPUT%s %dX OUTPUT%s",
-		         n_in, n_in == 1 ? "" : "S",
-		         n_out, n_out == 1 ? "" : "S");
-		ui_set_line(row++, cnt);
+			snprintf(hdr, sizeof(hdr), "VCC-- GND--");
+		ui_set_line(row++, hdr);
 	}
 	if (letters) {
 		/* The drawing's per-pin letters, in DUT pin order:
