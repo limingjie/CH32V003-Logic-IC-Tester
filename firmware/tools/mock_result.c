@@ -194,5 +194,16 @@ int main(void)
 	                  "INSERT CHIP", "PRESS BUTTON TO TEST");
 	putchar('\n');
 
+	/* Chip present, no power map: contacts populated on a
+	 * DIP-16 span but no map matched — the screen carries
+	 * the two census facts (span, populated count) and no
+	 * family claim (Stage 2 never ran). The widest count
+	 * line, "16 CONTACTS POPULATED", is exactly 21 chars. */
+	printf("== CHIP PRESENT, no power map (DIP-16) ==\n");
+	ui_result_nopower("CHIP PRESENT", "NO POWER MAP FOUND", "DIP-16",
+	                  "16 CONTACTS POPULATED",
+	                  "CHECK SEATING / TYPE", NULL);
+	putchar('\n');
+
 	return 0;
 }

@@ -2329,10 +2329,23 @@ static void analyze_and_report(void)
 			printf("    %7d : %10d / %10d : %s\r\n", c,
 			           gnd_cnt[c], vcc_cnt[c], populated[c] ? "yes" : "no");
 		}
-		printf("[SCAN] Result: NO MATCH (no power applied).\r\n");
+		/* The chip is there — the census populated contacts —
+		 * but no power map matched: the ending states the two
+		 * census facts (count, span) and nothing more. No
+		 * family claim: Stage 2 never ran. */
+		printf("[SCAN] Result: CHIP PRESENT - no power map (%d contacts, DIP-%d span).\r\n",
+		       pop_count, span);
 #ifndef DEBUG
 		ui_bar(19);
-		ui_result(NULL, NULL, NULL, NULL, -1, -1, NULL, 0, NULL, 0, 0);
+		{
+			char pkg[16], pop[24];
+			snprintf(pkg, sizeof(pkg), "DIP-%d", span);
+			snprintf(pop, sizeof(pop), "%d CONTACTS POPULATED",
+			         pop_count);
+			ui_result_nopower("CHIP PRESENT", "NO POWER MAP FOUND",
+			                  pkg, pop,
+			                  "CHECK SEATING / TYPE", NULL);
+		}
 #endif
 	}
 }
