@@ -2329,15 +2329,51 @@ static void analyze_and_report(void)
 			printf("    %7d : %10d / %10d : %s\r\n", c,
 			           gnd_cnt[c], vcc_cnt[c], populated[c] ? "yes" : "no");
 		}
-		/* The chip is there — the census populated contacts —
-		 * but no power map matched: the ending states the two
-		 * census facts (count, span) and nothing more. No
-		 * family claim: Stage 2 never ran. */
-		printf("[SCAN] Result: CHIP PRESENT - no power map (%d contacts, DIP-%d span).\r\n",
-		       pop_count, span);
+		/* Mis-seat hints, both-nodes rule only: on a DIP-14
+		 * span, a found power pair that is a rotated family's
+		 * power pins in the standard seat — VCC pin 4 /
+		 * GND pin 11 (contacts 4/13) for 73/77/78, VCC pin 5 /
+		 * GND pin 10 (contacts 5/12) for 90/92/93 — means the
+		 * part is a rotated-seat part inserted standard;
+		 * reseating it on its pin-1 mark lands it on the
+		 * rotated map. Each pair is unique to its family and
+		 * no map matches in this seat, so the hint is a
+		 * statement, not a guess. (A GND-only form of this
+		 * hint is a separate, undecided question — not
+		 * implemented.) */
+		int reseat = 0;
+		if (span == 14 && vcc_node == 4 && gnd_node == 13)
+			reseat = 7;
+		else if (span == 14 && vcc_node == 5 && gnd_node == 12)
+			reseat = 8;
+		if (reseat == 7) {
+			printf("  Power pair = 73/77/78 in standard seat (VCC pin 4, GND pin 11).\r\n");
+			printf("[SCAN] Result: RESEAT - pin 1 at T7 (73/77/78).\r\n");
+		} else if (reseat == 8) {
+			printf("  Power pair = 90/92/93 in standard seat (VCC pin 5, GND pin 10).\r\n");
+			printf("[SCAN] Result: RESEAT - pin 1 at T8 (90/92/93).\r\n");
+		} else {
+			/* The chip is there — the census populated
+			 * contacts — but no power map matched: the
+			 * ending states the two census facts (count,
+			 * span) and nothing more. No family claim:
+			 * Stage 2 never ran. */
+			printf("[SCAN] Result: CHIP PRESENT - no power map (%d contacts, DIP-%d span).\r\n",
+			       pop_count, span);
+		}
 #ifndef DEBUG
 		ui_bar(19);
-		{
+		if (reseat == 7)
+			ui_result_nopower("RESEAT: PIN 1 AT T7",
+			                  "73/77/78 TYPE", NULL, NULL,
+			                  "NO POWER APPLIED",
+			                  "CHECK SEATING / TYPE");
+		else if (reseat == 8)
+			ui_result_nopower("RESEAT: PIN 1 AT T8",
+			                  "90/92/93 TYPE", NULL, NULL,
+			                  "NO POWER APPLIED",
+			                  "CHECK SEATING / TYPE");
+		else {
 			char pkg[16], pop[24];
 			snprintf(pkg, sizeof(pkg), "DIP-%d", span);
 			snprintf(pop, sizeof(pop), "%d CONTACTS POPULATED",

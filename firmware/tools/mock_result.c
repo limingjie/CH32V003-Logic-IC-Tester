@@ -205,5 +205,22 @@ int main(void)
 	                  "CHECK SEATING / TYPE", NULL);
 	putchar('\n');
 
+	/* Mis-seated 73/77/78: the census found its power pair
+	 * (VCC contact 4, GND contact 13) in the standard seat,
+	 * so the ending names the reseat instead of failing. */
+	printf("== RESEAT 73/77/78 (pin 1 at T7) ==\n");
+	ui_result_nopower("RESEAT: PIN 1 AT T7", "73/77/78 TYPE",
+	                  NULL, NULL,
+	                  "NO POWER APPLIED", "CHECK SEATING / TYPE");
+	putchar('\n');
+
+	/* Mis-seated 90/92/93: power pair VCC contact 5,
+	 * GND contact 12 in the standard seat. */
+	printf("== RESEAT 90/92/93 (pin 1 at T8) ==\n");
+	ui_result_nopower("RESEAT: PIN 1 AT T8", "90/92/93 TYPE",
+	                  NULL, NULL,
+	                  "NO POWER APPLIED", "CHECK SEATING / TYPE");
+	putchar('\n');
+
 	return 0;
 }
